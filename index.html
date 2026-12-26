@@ -84,6 +84,17 @@
     fill: var(--stroke); fill-opacity: .15; stroke: var(--stroke); stroke-width: 1.5; stroke-dasharray: 4 3;
   }
 
+  /* Puzzle readings: a numbered badge where each was taken. A selected one also shows the meter's probes. */
+  .schematic .reading { --stroke: var(--lab-signal); cursor: pointer; }
+  .schematic .reading .badge { fill: var(--lab-bg); stroke: var(--lab-signal); stroke-width: 1.5; }
+  .schematic .reading text { fill: var(--lab-signal); font-size: 12px; font-weight: 700; }
+  .schematic .reading .probe { display: none; }
+  .schematic .reading .probe circle { fill: var(--lab-signal); stroke: var(--lab-bg); stroke-width: 1.5; }
+  .schematic .reading[data-selected] .probe { display: inline; }
+  .schematic .reading[data-selected] .badge { fill: var(--lab-signal); }
+  .schematic .reading[data-selected] text, .schematic .reading .probe text { fill: var(--lab-bg); }
+  .schematic:has(.reading[data-selected]) .reading:not([data-selected]) { opacity: .35; }
+
   /* Sandbox. The dots of the canvas are the 20 px grid that components snap to. */
   #sandbox-canvas { background: radial-gradient(circle, var(--lab-line) 1px, transparent 1px) 10px 10px / 20px 20px; user-select: none; -webkit-user-select: none; }
   #sandbox-canvas [data-key] { cursor: grab; outline: none; }
@@ -937,7 +948,8 @@
   // The saved quiz refers to puzzles and options by id, so keep the ids when you edit or reorder.
   // circuit: [name in circuits, its options]. Parts show their design values and nets their measured
   // voltages, so the drawing never gives the fault away.
-  // measurements: { 'How it was measured': [[what, reading], ...] }.
+  // measurements: { 'How it was measured': [[what, reading, where], ...] }. where names places in
+  // probes: { from } is a voltage to GND, { from, to } a resistance and { through } a current.
   // answer: the id of the right option. fault: the ref to highlight once the puzzle is answered.
   const puzzles = [
     {
@@ -945,8 +957,8 @@
       circuit: ['divider', { VOUT: '0 V' }],
       symptom: 'A divider halves a 12 V battery voltage so that a chip can measure it. The battery is full, but the chip reports 0 V. For the tests below the chip is unplugged, so nothing else is connected to <code>VOUT</code>.',
       measurements: {
-        'Power on, measured to GND': [['VIN', '12.0 V'], ['VOUT', '0.0 V']],
-        'Power off, battery disconnected': [['VOUT to GND', '0.2 Ω']]
+        'Power on, measured to GND': [['VIN', '12.0 V', { from: 'VIN' }], ['VOUT', '0.0 V', { from: 'VOUT' }]],
+        'Power off, battery disconnected': [['VOUT to GND', '0.2 Ω', { from: 'VOUT', to: 'GND' }]]
       },
       options: { 'r1-open': 'R1 is open', 'r1-short': 'R1 is shorted', 'r2-short': 'R2 is shorted', 'r2-open': 'R2 is open' },
       answer: 'r2-short', fault: 'R2',
@@ -958,7 +970,9 @@
       circuit: ['divider', { R1: '30 kΩ', VOUT: '6 V' }],
       symptom: 'On a newly built board, a divider should turn 12 V into 3 V. It gives twice that. Nothing else is connected to <code>VOUT</code>.',
       measurements: {
-        'Power on, voltages measured to GND': [['VIN', '12.0 V'], ['VOUT', '6.0 V'], ['Current from VIN into R1', '0.6 mA']]
+        'Power on, voltages measured to GND': [['VIN', '12.0 V', { from: 'VIN' }],
+          ['VOUT', '6.0 V', { from: 'VOUT' }],
+          ['Current from VIN into R1', '0.6 mA', { through: 'R1' }]]
       },
       options: { 'r1-10k': 'R1 is 10 kΩ instead of 30 kΩ', 'r2-30k': 'R2 is 30 kΩ instead of 10 kΩ', 'r1-short': 'R1 is shorted, close to 0 Ω', 'r2-open': 'R2 is open, so it passes no current' },
       answer: 'r1-10k', fault: 'R1',
@@ -970,7 +984,9 @@
       circuit: ['pullUp', { IN: 'drifts', U1: 'random' }],
       symptom: 'A device reacts as if someone keeps tapping its button, most often when a hand comes near. While the button <code>S1</code> is held down, it behaves.',
       measurements: {
-        'Power on, measured to GND': [['VCC, S1 released or pressed', '3.3 V'], ['IN, S1 released', 'drifts, 0.2 to 1.6 V'], ['IN, S1 pressed', '0.0 V, steady']]
+        'Power on, measured to GND': [['VCC, S1 released or pressed', '3.3 V', { from: 'VCC' }],
+          ['IN, S1 released', 'drifts, 0.2 to 1.6 V', { from: 'IN' }],
+          ['IN, S1 pressed', '0.0 V, steady', { from: 'IN' }]]
       },
       options: { 's1-closed': 'S1 is stuck closed', 's1-open': 'S1 is stuck open', 'r1-short': 'R1 is shorted', 'r1-open': 'R1 is open' },
       answer: 'r1-open', fault: 'R1',
@@ -982,8 +998,9 @@
       circuit: ['pullDown', { IN: '3.3 V', U1: 'HIGH' }],
       symptom: 'A machine runs while its button <code>S1</code> is pressed. Now it keeps running after the button is released.',
       measurements: {
-        'Power on, S1 released, measured to GND': [['VCC', '3.3 V'], ['IN', '3.3 V']],
-        'Power off, S1 released, supply and U1 disconnected': [['IN to GND', '10 kΩ'], ['VCC to IN', '0.3 Ω']]
+        'Power on, S1 released, measured to GND': [['VCC', '3.3 V', { from: 'VCC' }], ['IN', '3.3 V', { from: 'IN' }]],
+        'Power off, S1 released, supply and U1 disconnected': [['IN to GND', '10 kΩ', { from: 'IN', to: 'GND' }],
+          ['VCC to IN', '0.3 Ω', { from: 'VCC', to: 'IN' }]]
       },
       options: { 'r1-open': 'R1 is open', 's1-closed': 'S1 is stuck closed', 'r1-short': 'R1 is shorted', 's1-open': 'S1 is stuck open' },
       answer: 's1-closed', fault: 'S1',
@@ -995,8 +1012,10 @@
       circuit: ['decoupling', { VDD: '0.16 V', U1: 'dead' }],
       symptom: 'A board is dead and its supply is working hard. <code>RWIRE</code> is not a part: it stands for the resistance of the supply wiring. Removing the chip <code>U1</code> from the board changes none of the readings.',
       measurements: {
-        'Power on, U1 removed, voltages measured to GND': [['VIN', '3.3 V'], ['VDD', '0.16 V'], ['Current from VIN', '1.57 A']],
-        'Power off, U1 removed, supply disconnected': [['VDD to GND', '0.1 Ω']]
+        'Power on, U1 removed, voltages measured to GND': [['VIN', '3.3 V', { from: 'VIN' }],
+          ['VDD', '0.16 V', { from: 'VDD' }],
+          ['Current from VIN', '1.57 A', { through: 'RWIRE' }]],
+        'Power off, U1 removed, supply disconnected': [['VDD to GND', '0.1 Ω', { from: 'VDD', to: 'GND' }]]
       },
       options: { 'u1-short': 'U1 is shorted from VDD to GND', 'rwire-open': 'RWIRE is open: the supply wiring is broken', 'c1-short': 'C1 is shorted from VDD to GND', 'c1-open': 'C1 is open and stores no charge' },
       answer: 'c1-short', fault: 'C1',
@@ -1008,8 +1027,10 @@
       circuit: ['decoupling', { VDD: 'dips', U1: 'resets' }],
       symptom: 'The chip <code>U1</code> resets at random when it is busy. It draws 0.5 A in bursts of 50 ns and needs at least 3.0 V at <code>VDD</code>. A multimeter shows a normal voltage, so an oscilloscope is used to see the fast changes. <code>RWIRE</code> stands for the resistance of the supply wiring.',
       measurements: {
-        'Power on, measured to GND': [['VDD, U1 idle', '3.3 V'], ['VDD, lowest in a burst', '2.3 V'], ['VIN, during a burst', '3.3 V, steady']],
-        'Power off, supply disconnected': [['RWIRE, end to end', '2 Ω']]
+        'Power on, measured to GND': [['VDD, U1 idle', '3.3 V', { from: 'VDD' }],
+          ['VDD, lowest in a burst', '2.3 V', { from: 'VDD' }],
+          ['VIN, during a burst', '3.3 V, steady', { from: 'VIN' }]],
+        'Power off, supply disconnected': [['RWIRE, end to end', '2 Ω', { from: 'RWIRE left', to: 'RWIRE right' }]]
       },
       options: { 'c1-open': 'C1 is open', 'vin-sags': 'VIN sags in each burst', 'rwire-high': 'RWIRE has risen to 20 Ω', 'c1-short': 'C1 is shorted' },
       answer: 'c1-open', fault: 'C1',
@@ -1021,8 +1042,9 @@
       circuit: ['lowPass', { VOUT: '1 V' }],
       symptom: 'This filter has a cutoff of about 1.6 kHz. It should shrink 10 kHz noise to about 0.16 V, but the noise comes straight through. Nothing else is connected to <code>VOUT</code>.',
       measurements: {
-        'Power on, 10 kHz test signal, amplitude to GND': [['VIN', '1.0 V'], ['VOUT', '1.0 V']],
-        'Power off, signal source disconnected': [['VIN to VOUT', '1 kΩ']]
+        'Power on, 10 kHz test signal, amplitude to GND': [['VIN', '1.0 V', { from: 'VIN' }],
+          ['VOUT', '1.0 V', { from: 'VOUT' }]],
+        'Power off, signal source disconnected': [['VIN to VOUT', '1 kΩ', { from: 'VIN', to: 'VOUT' }]]
       },
       options: { 'r1-short': 'R1 is shorted', 'c1-open': 'C1 is open', 'r1-open': 'R1 is open', 'c1-short': 'C1 is shorted' },
       answer: 'c1-open', fault: 'C1',
@@ -1034,7 +1056,9 @@
       circuit: ['lowPass', { VIN: '2 V', VOUT: '0 V' }],
       symptom: 'A temperature sensor sends a steady 2 V through a filter that removes noise. Nothing arrives at the output. Nothing else is connected to <code>VOUT</code>.',
       measurements: {
-        'Power on, steady voltage, measured to GND': [['VIN', '2.0 V'], ['VOUT', '0.0 V'], ['Current from VIN into R1', '0 mA']]
+        'Power on, steady voltage, measured to GND': [['VIN', '2.0 V', { from: 'VIN' }],
+          ['VOUT', '0.0 V', { from: 'VOUT' }],
+          ['Current from VIN into R1', '0 mA', { through: 'R1' }]]
       },
       options: { 'c1-short': 'C1 is shorted', 'r1-short': 'R1 is shorted', 'c1-open': 'C1 is open', 'r1-open': 'R1 is open' },
       answer: 'r1-open', fault: 'R1',
@@ -1046,7 +1070,11 @@
       circuit: ['lowSide', { LOAD: '120 Ω lamp' }],
       symptom: 'A lamp is switched by an N-channel MOSFET. It stays fully lit even though <code>EN</code> is LOW.',
       measurements: {
-        'Power on, EN LOW, voltages measured to GND': [['VIN', '12.0 V'], ['EN and GATE', '0.0 V'], ['Drain of Q1', '0.0 V'], ['Current through LOAD', '100 mA']]
+        'Power on, EN LOW, voltages measured to GND': [['VIN', '12.0 V', { from: 'VIN' }],
+          ['EN', '0.0 V', { from: 'EN' }],
+          ['GATE', '0.0 V', { from: 'GATE' }],
+          ['Drain of Q1', '0.0 V', { from: 'Q1 drain' }],
+          ['Current through LOAD', '100 mA', { through: 'LOAD' }]]
       },
       options: { 'q1-short': 'Q1 is shorted from drain to source', 'q1-open': 'Q1 is open from drain to source', 'r1-open': 'R1 is open between GATE and GND', 'load-open': 'LOAD is open: the lamp has burned out' },
       answer: 'q1-short', fault: 'Q1',
@@ -1058,7 +1086,11 @@
       circuit: ['highSide', { EN: '5 V', GATE: '12 V' }],
       symptom: 'A P-channel MOSFET switches the power to a radio module (<code>LOAD</code>). <code>EN</code> is HIGH, but the module stays off.',
       measurements: {
-        'Power on, EN HIGH, measured to GND': [['VIN and source of Q1', '12.0 V'], ['EN, at the gate of Q2', '5.0 V'], ['GATE', '12.0 V'], ['Drain of Q1', '0.0 V']]
+        'Power on, EN HIGH, measured to GND': [['VIN', '12.0 V', { from: 'VIN' }],
+          ['Source of Q1', '12.0 V', { from: 'Q1 source' }],
+          ['EN, at the gate of Q2', '5.0 V', { from: 'EN' }],
+          ['GATE', '12.0 V', { from: 'GATE' }],
+          ['Drain of Q1', '0.0 V', { from: 'Q1 drain' }]]
       },
       options: { 'q1-open': 'Q1 is open from drain to source', 'r1-open': 'R1 is open between VIN and GATE', 'q2-open': 'Q2 is open from drain to source', 'q2-short': 'Q2 is shorted from drain to source' },
       answer: 'q2-open', fault: 'Q2',
@@ -1066,6 +1098,44 @@
       explanation: '<code>EN</code> puts 5 V on the gate of <code>Q2</code>, which should turn it on and pull <code>GATE</code> down to 0 V. <code>GATE</code> stays at 12 V, so <code>Q2</code> does not conduct: it is open. <code>Q1</code> then has a VGS of 12 V − 12 V = 0 V and is right to stay off. If only <code>Q1</code> or <code>R1</code> were open, <code>Q2</code> would still pull <code>GATE</code> to 0 V. A shorted <code>Q2</code> would hold it there all the time.'
     }
   ];
+  // Where the readings are taken in each circuit's drawing, so keep it in step with circuits.
+  // points: the terminals a probe can touch. badges: where the number goes for a point, a pair of
+  // points or a current, clear of the labels. arrows: [from x, from y, to x, to y] beside a current.
+  const probes = {
+    divider: {
+      points: { VIN: [120, 60], VOUT: [220, 150], GND: [120, 240] },
+      badges: { VIN: [142, 60], VOUT: [220, 130], R1: [162, 100] },
+      arrows: { R1: [146, 85, 146, 115] }
+    },
+    pullUp: {
+      points: { VCC: [80, 50], IN: [140, 110], GND: [80, 230] },
+      badges: { VCC: [102, 50], IN: [140, 90] }
+    },
+    pullDown: {
+      points: { VCC: [80, 50], IN: [140, 110], GND: [80, 230] },
+      badges: { VCC: [102, 50], IN: [140, 90], 'VCC to IN': [114, 78] }
+    },
+    decoupling: {
+      points: { VIN: [40, 80], VDD: [215, 45], GND: [265, 230], 'RWIRE left': [60, 80], 'RWIRE right': [140, 80] },
+      badges: { VIN: [18, 80], VDD: [215, 25], RWIRE: [59, 115], 'RWIRE left to RWIRE right': [128, 109] },
+      arrows: { RWIRE: [44, 98, 74, 98] }
+    },
+    lowPass: {
+      points: { VIN: [60, 70], VOUT: [240, 70], GND: [190, 150] },
+      badges: { VIN: [60, 50], VOUT: [240, 50], R1: [81, 107], 'VIN to VOUT': [144, 40] },
+      arrows: { R1: [66, 90, 96, 90] }
+    },
+    lowSide: {
+      points: { VIN: [220, 50], EN: [50, 180], GATE: [105, 150], 'Q1 drain': [220, 140], GND: [220, 220] },
+      badges: { VIN: [242, 50], EN: [50, 160], GATE: [105, 130], 'Q1 drain': [242, 140], LOAD: [292, 95] },
+      arrows: { LOAD: [276, 80, 276, 110] }
+    },
+    highSide: {
+      points: { VIN: [255, 50], 'Q1 source': [255, 90], EN: [46, 170], GATE: [140, 100], 'Q1 drain': [255, 170], GND: [120, 210] },
+      badges: { VIN: [277, 50], 'Q1 source': [277, 88], EN: [46, 150], GATE: [140, 80], 'Q1 drain': [277, 170] }
+    }
+  };
+
   const byId = Object.fromEntries(puzzles.map(puzzle => [puzzle.id, puzzle]));
 
   // --- State ---
@@ -1121,6 +1191,54 @@
       <button type="button" data-action="next" class="${primary}">${last ? 'See final score' : 'Next puzzle'}</button>`;
   }
 
+  // The badges and probes to draw on top of the puzzle's schematic, numbered like the list of readings.
+  function readingsSvg({ circuit: [name], measurements }) {
+    const { points, badges, arrows } = probes[name];
+    const used = {};
+    const probe = ([x, y], sign) =>
+      `<g class="probe"><circle cx="${x}" cy="${y}" r="8"/><text x="${x}" y="${y + 4}" text-anchor="middle">${sign}</text></g>`;
+    return Object.values(measurements).flat().map(([, , { from, to, through }], i) => {
+      const place = through ?? (to && to !== 'GND' ? `${from} to ${to}` : from);
+      const [x, y] = badges[place];
+      const shift = 20 * (used[place] ?? 0);   // readings at the same place sit side by side
+      used[place] = (used[place] ?? 0) + 1;
+      let mark;
+      if (through) {
+        const [x1, y1, x2, y2] = arrows[through];
+        mark = `<path class="line" d="M${x1} ${y1}L${x2} ${y2}${x1 === x2 ? 'm-5 -6l5 6l5 -6' : 'm-6 -5l6 5l-6 5'}"/>`;
+      } else {
+        // Resistance has no polarity, so its probes have no signs.
+        mark = probe(points[from], to ? '' : '+') + probe(points[to ?? 'GND'], to ? '' : '−');
+      }
+      return `<g class="reading" data-reading="${i + 1}">${mark}<circle class="badge" cx="${x + shift}" cy="${y}" r="9"/>` +
+        `<text x="${x + shift}" y="${y + 4}" text-anchor="middle">${i + 1}</text></g>`;
+    }).join('');
+  }
+
+  function readingsHtml({ measurements }) {
+    let number = 0;
+    return Object.entries(measurements).map(([how, readings]) => `
+          <section class="mt-3 text-sm">
+            <h4 class="text-lab-muted">${how}</h4>
+            <ul class="mt-1 space-y-1">${readings.map(([what, reading]) => `
+              <li><button type="button" data-reading="${++number}" aria-pressed="false" class="group flex w-full items-center gap-2 rounded-lg border border-transparent bg-lab-bg px-3 py-1.5 text-left hover:border-lab-line focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-ink aria-pressed:border-lab-signal">
+                <span class="grid h-5 w-5 shrink-0 place-items-center rounded-full border border-lab-signal text-xs font-bold text-lab-signal group-aria-pressed:bg-lab-signal group-aria-pressed:text-lab-bg">${number}</span>
+                <span>${what}</span><span class="ml-auto text-right font-semibold text-lab-signal">${reading}</span></button></li>`).join('')}
+            </ul>
+          </section>`).join('');
+  }
+
+  // The number of the reading whose probes are shown, or null. Not saved.
+  let selected = null;
+  function selectReading(number) {
+    selected = number;
+    content.querySelectorAll('[data-reading]').forEach(el => {
+      const on = el.dataset.reading === number;
+      if (el.matches('button')) el.setAttribute('aria-pressed', on);
+      else el.toggleAttribute('data-selected', on);
+    });
+  }
+
   function puzzleHtml(puzzle) {
     const answered = puzzle.id in quiz.answers;
     const hinted = quiz.hints.includes(puzzle.id);
@@ -1130,15 +1248,10 @@
       <div class="mt-4 grid items-start gap-4 md:grid-cols-2">
         <div class="rounded-xl border border-lab-line bg-lab-card p-4">
           <div data-part="schematic"></div>
-          <p class="mt-3 text-xs text-lab-muted">Parts show the values they should have. Voltages are as measured.</p>
+          <p class="mt-3 text-xs text-lab-muted">Parts show the values they should have. Voltages are as measured. Each number marks where a reading was taken. Select a reading to see where the meter's probes touch, or which current it measures.</p>
+          ${readingsHtml(puzzle)}
         </div>
         <div class="min-w-0 space-y-4 rounded-xl border border-lab-line bg-lab-card p-4">
-          ${Object.entries(puzzle.measurements).map(([how, readings]) => `
-          <section class="text-sm">
-            <h4 class="text-lab-muted">${how}</h4>
-            <dl class="mt-1 space-y-1">${readings.map(([what, reading]) =>
-              `<div class="flex justify-between gap-3 rounded-lg bg-lab-bg px-3 py-1.5"><dt>${what}</dt><dd class="text-right font-semibold text-lab-signal">${reading}</dd></div>`).join('')}</dl>
-          </section>`).join('')}
           <div role="group" aria-labelledby="quiz-question" class="space-y-2">
             <h4 id="quiz-question" class="font-semibold">Which fault fits all the evidence?</h4>
             ${Object.entries(puzzle.options).map(option => optionHtml(puzzle, option)).join('')}
@@ -1180,11 +1293,14 @@
     content.innerHTML = puzzleHtml(puzzle);
     const schematic = content.querySelector('[data-part="schematic"]');
     schematic.innerHTML = circuits[circuit](options);
+    schematic.firstElementChild.insertAdjacentHTML('beforeend', readingsSvg(puzzle));
+    selectReading(selected);
     if (current in answers) setFault(schematic, puzzle.fault);
   }
 
   // Every change goes through here. Rendering replaces the clicked button, so the focus moves on.
   function update(changes, focus) {
+    if (changes.current) selected = null;
     quiz = { ...quiz, ...changes };
     quiz.score = total(quiz);
     store.set('quiz', quiz);
@@ -1194,6 +1310,8 @@
   }
 
   content.addEventListener('click', event => {
+    const reading = event.target.closest('[data-reading]')?.dataset.reading;
+    if (reading) { selectReading(reading === selected ? null : reading); return; }
     const { option, action } = event.target.closest('button')?.dataset ?? {};
     const { order, current, answers, hints } = quiz;
     if (option && !(current in answers)) update({ answers: { ...answers, [current]: option } }, 'result');

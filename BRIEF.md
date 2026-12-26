@@ -21,6 +21,7 @@ Each has an SVG schematic, short notes (*Function*, *Where it's found*, *Failure
 ### 2. Troubleshooting puzzles (quiz)
 - 8–10 realistic scenarios based on the subcircuits
 - Each has an SVG schematic, a symptom or measurement (e.g. "VIN = 12V, VOUT = 0V, R2 to GND = 0.2 Ω. Likely fault?"), 4 multiple-choice options and a **Hint** button
+- Every reading is numbered, and the same number marks where it was taken on the schematic. Selecting a reading shows both meter probes, or the direction of the current
 - One try per puzzle. A correct answer scores 1 point, or 0.5 if the hint was used. A wrong answer scores 0
 - On answer: immediate explanation, the faulty component highlighted on the SVG, and the score/progress bar updated
 - **Restart** and **Shuffle** buttons
