@@ -5,9 +5,9 @@ A single-file, responsive web app in English that teaches beginners to read and 
 The main learner is a beginner who knows voltage, current, resistance and Ohm's law. They learn to read schematics and diagnose faults, one building block at a time.
 
 ## Core features
-Three tabs. All schematics are crisp, labeled inline SVGs with standard symbols (`R1`, `C1`, `Q1`, `VIN`, `VOUT`, `GND`). An in-app switch changes the resistor symbol between IEC box (default) and US zigzag, and applies to every schematic.
+Four tabs. All schematics are crisp, labeled inline SVGs with standard symbols (`R1`, `C1`, `Q1`, `VIN`, `VOUT`, `GND`). An in-app switch changes the resistor symbol between IEC box (default) and US zigzag, and applies to every schematic.
 
-### 1. Subcircuits (interactive sandbox)
+### 1. Subcircuits (interactive lessons)
 1. Voltage divider
 2. Pull-up and pull-down resistors
 3. Decoupling capacitor
@@ -26,9 +26,15 @@ Each has an SVG schematic, short notes (*Function*, *Where it's found*, *Failure
 ### 3. Block Thinking cheat sheet
 A compact table of common net labels and pins (`EN`, `FB`, `VCC`/`VDD`, `GND`/`VSS`, `BST`, `SW`, `PWR_GOOD`, `I2C_SDA`/`SCL`, `RST#`) with the expected troubleshooting measurements.
 
+### 4. Sandbox
+- A list of component types: resistor, capacitor, switch, N-channel and P-channel MOSFET, supply, ground, net label and chip
+- Components are dragged from the list and dropped on a canvas, where they snap to a grid. They can be moved, rotated (two-terminal parts), wired terminal to terminal, and deleted
+- For drawing only: the circuit is not simulated
+- Each component type has a details page (`#component-<type>`): how to read its symbol, where it's used, how to test it and its failure modes
+
 ## Data & storage
 - No backend. Content lives inside the file
-- The browser's `localStorage` keeps the resistor style and the quiz in progress (puzzle order, current puzzle, answers, hints used, score), so a reload resumes where the learner left off
+- The browser's `localStorage` keeps the resistor style, the quiz in progress (puzzle order, current puzzle, answers, hints used, score), and the sandbox drawing, so a reload resumes where the learner left off
 - **Restart** and **Shuffle** replace the saved quiz with a fresh one
 - If saved data is missing, unreadable or storage is blocked, the app starts fresh and still works
 
@@ -52,13 +58,15 @@ Only user accounts and a backend.
 - Deploy: publish the repository with GitHub Pages, with `index.html` at the root of the published branch.
 - There are no automated tests. Checks before finishing a change:
   - No errors in the browser console (the Tailwind CDN's production warning is expected)
-  - All three tabs work at phone width (about 375 px) and at desktop width
+  - All four tabs work at phone width (about 375 px) and at desktop width
   - Every slider, button and toggle updates its schematic and values correctly
   - Both resistor styles display correctly in every schematic
   - Every puzzle's correct answer, explanation and highlighted component agree and are electrically sound
   - Each puzzle accepts one answer, and using the hint halves its point
   - A reload restores the resistor style and the quiz in progress, without allowing a second try or removing a used hint
   - Restart and Shuffle reset the score and progress correctly
+  - In the sandbox, every component can be dragged from the list, dropped, moved, wired and deleted, with mouse and touch, and a reload restores the drawing
+  - Every component type's details page opens from the list, and the browser's Back button returns to the sandbox
 
 ## Open questions
 None.

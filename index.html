@@ -63,6 +63,32 @@
   .schematic [data-fault] .halo {
     fill: var(--stroke); fill-opacity: .15; stroke: var(--stroke); stroke-width: 1.5; stroke-dasharray: 4 3;
   }
+
+  /* Sandbox. The dots of the canvas are the 20 px grid that components snap to. */
+  #sandbox-canvas { background: radial-gradient(circle, var(--lab-line) 1px, transparent 1px) 10px 10px / 20px 20px; user-select: none; -webkit-user-select: none; }
+  #sandbox-canvas [data-key] { cursor: grab; outline: none; }
+  #sandbox-canvas [data-terminal] { cursor: crosshair; }
+  #sandbox-canvas [data-layer="wires"] [data-key] { cursor: pointer; }
+  #sandbox-canvas [data-layer="dots"], #sandbox-canvas [data-layer="preview"] { pointer-events: none; }
+  #sandbox-canvas [data-layer="preview"] { fill: none; stroke: var(--lab-signal); stroke-width: 2; stroke-dasharray: 5 5; }
+  #sandbox-canvas .grab { fill: transparent; }
+  #sandbox-canvas circle.hit { fill: transparent; }
+  #sandbox-canvas path.hit { fill: none; stroke: transparent; stroke-width: 16; }
+  #sandbox-canvas .end { fill: var(--lab-card); stroke: var(--lab-suspect); stroke-width: 2; }
+  #sandbox-canvas [data-connected] .end { visibility: hidden; }
+  #sandbox-canvas [data-terminal]:is(:hover, :focus-visible, [data-selected]) .end { visibility: visible; fill: var(--lab-signal); stroke: var(--lab-signal); }
+  #sandbox-canvas [data-selected] { --stroke: var(--lab-signal); }
+  #sandbox-canvas [data-selected] .grab { stroke: var(--lab-signal); stroke-dasharray: 4 3; }
+  #sandbox-canvas :focus-visible .grab { stroke: var(--lab-ink); }
+  .sandbox-thumb { width: 48px; height: 48px; flex: none; }
+  [data-type]:not([data-type="supply"], [data-type="ground"], [data-type="net"]) > .sandbox-thumb text { display: none; }
+  @media (min-width: 768px) { .sandbox-thumb { margin-inline: 0; } }
+  .sandbox-ghost { position: fixed; left: 0; top: 0; z-index: 10; pointer-events: none; opacity: .8; }
+  .sandbox-ghost svg { width: 1px; height: 1px; overflow: visible; }
+  .sandbox-action { border: 1px solid var(--lab-line); border-radius: .5rem; background: var(--lab-card); padding: .5rem .75rem; font-size: .875rem; }
+  .sandbox-action:hover { color: var(--lab-signal); }
+  .sandbox-action:focus-visible { outline: 2px solid var(--lab-signal); }
+  .sandbox-action:disabled { opacity: .4; color: inherit; }
 </style>
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
 <script>
@@ -155,6 +181,8 @@
     }
 
     return {
+      esc,
+
       // label describes the whole drawing to screen readers; body is an array of symbols.
       schematic: ({ label, width, height, body }) =>
         `<svg class="schematic" role="img" aria-label="${esc(label)}" viewBox="0 0 ${width} ${height}"` +
@@ -405,13 +433,15 @@
       </fieldset>
     </div>
 
-    <div id="tabs" role="tablist" aria-label="Sections" class="mt-4 grid grid-cols-3 sm:flex sm:gap-2">
+    <div id="tabs" role="tablist" aria-label="Sections" class="mt-4 grid grid-cols-2 sm:flex sm:gap-2">
       <button type="button" role="tab" id="tab-subcircuits" aria-controls="panel-subcircuits" aria-selected="true"
         class="border-b-2 border-transparent px-1 py-2 text-xs text-lab-muted hover:text-lab-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal aria-selected:border-lab-signal aria-selected:font-semibold aria-selected:text-lab-signal sm:px-4 sm:text-base">Subcircuits</button>
       <button type="button" role="tab" id="tab-puzzles" aria-controls="panel-puzzles" aria-selected="false" tabindex="-1"
         class="border-b-2 border-transparent px-1 py-2 text-xs text-lab-muted hover:text-lab-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal aria-selected:border-lab-signal aria-selected:font-semibold aria-selected:text-lab-signal sm:px-4 sm:text-base">Troubleshooting puzzles</button>
       <button type="button" role="tab" id="tab-cheatsheet" aria-controls="panel-cheatsheet" aria-selected="false" tabindex="-1"
         class="border-b-2 border-transparent px-1 py-2 text-xs text-lab-muted hover:text-lab-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal aria-selected:border-lab-signal aria-selected:font-semibold aria-selected:text-lab-signal sm:px-4 sm:text-base">Block Thinking cheat sheet</button>
+      <button type="button" role="tab" id="tab-sandbox" aria-controls="panel-sandbox" aria-selected="false" tabindex="-1"
+        class="border-b-2 border-transparent px-1 py-2 text-xs text-lab-muted hover:text-lab-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal aria-selected:border-lab-signal aria-selected:font-semibold aria-selected:text-lab-signal sm:px-4 sm:text-base">Sandbox</button>
     </div>
   </div>
 </header>
@@ -1200,6 +1230,546 @@
 </script>
 <!-- ===== END TAB 3 ===== -->
 
+<!-- ===== TAB 4: SANDBOX ===== -->
+<section id="panel-sandbox" role="tabpanel" aria-labelledby="tab-sandbox" tabindex="0" hidden>
+  <div id="sandbox-editor">
+    <h2 class="text-lg font-semibold">Sandbox</h2>
+    <p class="mt-1 text-lab-muted">Drag a component from the list onto the canvas. Then drag from one terminal to another to connect them with a wire. This is for drawing only: the circuit is not simulated.</p>
+    <div class="mt-4 grid gap-4 md:grid-cols-[13rem_minmax(0,1fr)]">
+      <ul id="sandbox-list" aria-label="Components" class="flex gap-2 overflow-x-auto pb-2 md:block md:space-y-2 md:overflow-visible md:pb-0"></ul>
+      <div class="min-w-0">
+        <div class="flex flex-wrap gap-2">
+          <button type="button" data-action="rotate" class="sandbox-action">Rotate</button>
+          <button type="button" data-action="details" class="sandbox-action">Details</button>
+          <button type="button" data-action="delete" class="sandbox-action">Delete</button>
+          <button type="button" data-action="clear" class="sandbox-action ml-auto">Clear all</button>
+        </div>
+        <p id="sandbox-status" aria-live="polite" class="mt-2 min-h-10 text-sm text-lab-muted"></p>
+        <div id="sandbox-scroll" class="mt-2 overflow-x-auto rounded-xl border border-lab-line bg-lab-card">
+          <svg id="sandbox-canvas" class="schematic" role="group" aria-label="Sandbox canvas" tabindex="-1">
+            <g data-layer="wires"></g><g data-layer="parts"></g><g data-layer="dots"></g><path data-layer="preview" d=""/>
+          </svg>
+        </div>
+        <p class="mt-2 text-sm text-lab-muted">A hollow circle is a terminal with nothing connected. A dot joins wires; wires that cross without a dot are not connected. Keyboard: arrow keys move the selected component, <kbd>R</kbd> rotates it, <kbd>Delete</kbd> removes it, and <kbd>Enter</kbd> on two terminals connects them.</p>
+      </div>
+    </div>
+  </div>
+  <article id="sandbox-details" aria-labelledby="sandbox-details-title" hidden></article>
+</section>
+<script>
+{
+  // --- Component types ---
+  // draw(part) returns the symbol at (0,0). terminals: [name, x, y, dx, dy], where dx, dy is the
+  // direction a wire leaves in. box: [x, y, width, height] is the area to grab. Both follow from sym.
+  // prefix numbers the refs (R1, R2 ...); a fixed ref is used for nets that are the same everywhere.
+  // The rest is the text of the details page. The type's key is saved and used in links: keep it.
+  const twoTerminal = {
+    rotates: true,
+    terminals: ({ dir }) => dir === 'right' ? [['left', 0, 0, -1, 0], ['right', 80, 0, 1, 0]] : [['top', 0, 0, 0, -1], ['bottom', 0, 80, 0, 1]],
+    box: ({ dir }) => dir === 'right' ? [12, -20, 56, 40] : [-20, 12, 40, 56]
+  };
+  const types = {
+    resistor: {
+      ...twoTerminal, name: 'Resistor', prefix: 'R', value: '10 kΩ', draw: sym.resistor,
+      intro: 'Limits current. The voltage across it follows Ohm’s law: V = I × R.',
+      details: {
+        'Reading the symbol': ['A box (IEC) or a zigzag (US). Both mean the same: use the switch at the top of the page to change style.', 'It has no polarity, so it works either way round.', 'The value may be written 4k7 for 4.7 kΩ, or 10R for 10 Ω.'],
+        'Where it’s used': ['Dividing a voltage', 'Pulling an input high or low', 'Limiting the current through an LED', 'Setting the timing of an RC filter'],
+        'How to test it': ['Turn the power off and set the meter to resistance.', 'In circuit, other parts in parallel can make the reading lower than the marked value. Lift one leg to be sure.', 'A reading above the marked value plus its tolerance points to a bad resistor.'],
+        'Failure modes': ['Open or increased in value, usually after overheating. Look for discolouration.', 'A cracked solder joint, which acts like an open resistor.', 'Shorted is rare. Suspect a solder bridge or another part first.']
+      }
+    },
+    capacitor: {
+      ...twoTerminal, name: 'Capacitor', prefix: 'C', value: '100 nF', draw: sym.capacitor,
+      intro: 'Stores charge. It resists sudden changes in voltage, and blocks DC once it is charged.',
+      details: {
+        'Reading the symbol': ['Two parallel plates with a gap: no DC path from one side to the other.', 'This symbol is for a non-polarised capacitor. A plus sign or a curved plate marks a polarised one, which must be fitted the right way round.'],
+        'Where it’s used': ['Decoupling: next to the supply pin of a chip', 'Low-pass filters, together with a resistor', 'Smoothing the output of a power supply', 'Passing a signal while blocking its DC level'],
+        'How to test it': ['Turn the power off and discharge the capacitor safely before you touch or measure it.', 'Use the capacitance range, preferably with one leg lifted.', 'On resistance, a good capacitor may start low and then climb as the meter charges it. A steady value near 0 Ω suggests a short, in the capacitor or in something parallel to it.'],
+        'Failure modes': ['Shorted: common for cracked ceramic capacitors. It can pull a whole supply rail down.', 'Open, or low in value: noise and ripple increase.', 'Dried out: an aging electrolytic loses capacitance and its internal resistance rises. It may bulge or leak.']
+      }
+    },
+    switch: {
+      ...twoTerminal, name: 'Switch', prefix: 'S', draw: sym.switch,
+      intro: 'Connects or disconnects two points. Closed means connected, open means disconnected.',
+      details: {
+        'Reading the symbol': ['The blade shows the resting position. Here it is open.', 'Two contacts and one blade: a single-pole, single-throw (SPST) switch.'],
+        'Where it’s used': ['Buttons read by a microcontroller, with a pull-up or pull-down resistor', 'Turning a supply on and off', 'Reset buttons'],
+        'How to test it': ['Turn the power off and use continuity.', 'Closed: a beep and nearly 0 Ω. Open: no beep.', 'With power on, an open switch can have the full supply voltage across it. A closed one should have nearly 0 V.'],
+        'Failure modes': ['Stuck closed: the input reads as if the button is always pressed.', 'Never closes: worn, dirty or broken contacts.', 'Bounce: the contacts open and close a few times per press. This is normal, and is filtered in software or with an RC circuit.']
+      }
+    },
+    nmos: {
+      name: 'N-channel MOSFET', prefix: 'Q', draw: sym.nmos,
+      terminals: () => [['gate', 0, 0, -1, 0], ['drain', 60, -40, 0, -1], ['source', 60, 40, 0, 1]],
+      box: () => [18, -44, 50, 88],
+      intro: 'A switch controlled by voltage. It turns on when the gate is far enough above the source.',
+      details: {
+        'Reading the symbol': ['G is the gate, D the drain and S the source.', 'The arrow points in, towards the channel.', 'The gap between the gate and the channel means that the gate is insulated: almost no steady current flows into it.'],
+        'Where it’s used': ['Low-side switch: the load sits between the supply and the drain, and the source is at GND', 'Driving LEDs, relays and motors from a logic output', 'Inside switching regulators'],
+        'How to test it': ['Power on: measure the gate relative to the source. Compare it with the gate voltage at which the datasheet specifies the on-resistance, not just the threshold.', 'On: nearly 0 V from drain to source. Off: close to the full supply voltage in a low-side switch.', 'Power off: use diode mode. Red on source and black on drain shows the body diode, often about 0.4 to 0.7 V. The other way round should show open when the gate is discharged.'],
+        'Failure modes': ['Drain shorted to source: the load is always on.', 'Gate damaged by static or overvoltage: the MOSFET no longer switches, or leaks into the gate circuit.', 'Gate voltage too low: it turns on only partly and gets hot.', 'Floating gate: it switches at random. Check the pull-down resistor.']
+      }
+    },
+    pmos: {
+      name: 'P-channel MOSFET', prefix: 'Q', draw: sym.pmos,
+      terminals: () => [['gate', 0, 0, -1, 0], ['source', 60, -40, 0, -1], ['drain', 60, 40, 0, 1]],
+      box: () => [18, -44, 50, 88],
+      intro: 'A switch controlled by voltage. It turns on when the gate is far enough below the source.',
+      details: {
+        'Reading the symbol': ['G is the gate, S the source and D the drain. The source is usually drawn at the top, towards the supply.', 'The arrow points out, away from the channel. That is how you tell it from an N-channel.'],
+        'Where it’s used': ['High-side switch: the source is at the supply and the drain feeds the load', 'Reverse-polarity protection', 'Turning a whole supply rail on and off'],
+        'How to test it': ['Power on: measure the gate relative to the source. Near 0 V is off, and clearly negative is on.', 'On: the drain is close to the supply voltage. Off: the drain is close to 0 V with a load connected.', 'Power off: use diode mode. Red on drain and black on source shows the body diode, often about 0.4 to 0.7 V. The other way round should show open when the gate is discharged.'],
+        'Failure modes': ['Drain shorted to source: the load is always on.', 'Pull-up from gate to source open: it may not turn off.', 'Too much voltage between gate and source: the gate insulation breaks down. Check the limit in the datasheet.']
+      }
+    },
+    supply: {
+      name: 'Supply', ref: 'VCC', value: '5 V', draw: sym.supply,
+      terminals: () => [['terminal', 0, 0, 0, 1]], box: () => [-22, -52, 44, 42],
+      intro: 'Marks a connection to a positive supply rail. Every symbol with the same name is the same net.',
+      details: {
+        'Reading the symbol': ['A bar with the rail’s name above it. It is a label, not a component you can find on the board.', 'Two VCC symbols are connected, even with no wire drawn between them.', 'Common names are VCC, VDD, VIN, 3V3 and 5V.'],
+        'Where it’s used': ['At the top of a subcircuit, where current comes in', 'On the supply pin of every chip'],
+        'How to test it': ['DC volts, black probe on GND and red on the rail.', 'Measure at the source first and then right at the chip that uses it. A difference means that voltage is lost on the way.'],
+        'Failure modes': ['0 V: the source is off, a fuse is open or the rail is shorted to GND.', 'Too low: an overload or a poor connection.', 'Good at the source but missing at the chip: an open path between them.']
+      }
+    },
+    ground: {
+      name: 'Ground', ref: 'GND', draw: sym.ground,
+      terminals: () => [['terminal', 0, 0, 0, -1]], box: () => [-20, 8, 40, 38],
+      intro: 'The 0 V reference that other voltages are measured against, and the return path for current.',
+      details: {
+        'Reading the symbol': ['Three lines that get shorter. Every GND symbol is the same net.', 'Other shapes or names, such as AGND or a chassis symbol, can be separate grounds. Don’t assume that they are connected.'],
+        'Where it’s used': ['At the bottom of a subcircuit, where current returns', 'On the ground pin of every chip', 'Where the black probe goes for most voltage measurements'],
+        'How to test it': ['Turn the power off and use continuity from the ground pin to the supply’s ground. Expect a beep and nearly 0 Ω.', 'With power on, the DC voltage between two ground points should be only a few mV.'],
+        'Failure modes': ['Open ground: the circuit is dead or behaves strangely, and voltages look wrong everywhere.', 'Poor connection: the local ground rises when current flows.', 'Probe on the wrong ground: the reading is wrong although the circuit is fine.']
+      }
+    },
+    net: {
+      name: 'Net label', prefix: 'NET', draw: sym.netLabel,
+      terminals: () => [['terminal', 0, 0, -1, 0]], box: () => [10, -14, 52, 28],
+      intro: 'Gives a connection a name, so that it can continue elsewhere without a long wire.',
+      details: {
+        'Reading the symbol': ['Labels with exactly the same name on a sheet are connected.', 'On a schematic with several sheets, check whether the label is local to its sheet or global.', 'A # at the end, as in RST#, usually means active low.'],
+        'Where it’s used': ['Signals such as EN, VOUT, SDA and SCL', 'Test points', 'Connections between blocks or sheets'],
+        'How to test it': ['Find every place where the name appears: they should all measure the same.', 'With the power off, use continuity between two of those places.'],
+        'Failure modes': ['A label is not a part, so it cannot fail. The trace, via or connector behind it can be open or shorted.', 'Different voltages at two points of the same net: there is a break or resistance between them.', 'A misspelled name in the schematic: two nets that should be connected are not.']
+      }
+    },
+    chip: {
+      name: 'Chip (IC)', prefix: 'U',
+      draw: part => sym.block({ ...part, width: 120, pins: [{ name: 'VDD', side: 'top', at: 60 }, { name: 'GND', side: 'bottom', at: 60 }, { name: 'IN', side: 'left', at: 40 }, { name: 'OUT', side: 'right', at: 40 }] }),
+      terminals: () => [['VDD', 60, -20, 0, -1], ['GND', 60, 100, 0, 1], ['IN', -20, 40, -1, 0], ['OUT', 140, 40, 1, 0]],
+      box: () => [0, 0, 120, 80],
+      intro: 'An integrated circuit drawn as a box. The pins matter more than what is inside.',
+      details: {
+        'Reading the symbol': ['Pins are placed by function, often with inputs on the left and outputs on the right. The order on the real chip is different.', 'The real symbol also has pin numbers. Use them to find the pin on the board.', 'This one is a general example with a supply, a ground, one input and one output.'],
+        'Where it’s used': ['Regulators, microcontrollers, amplifiers, logic and sensors'],
+        'How to test it': ['Check in this order: supply, ground, inputs, outputs.', 'Measure the supply right at the chip’s pins.', 'Compare enable and reset pins with the datasheet. A chip that is told to stay off is not faulty.', 'Suspect the chip only when everything going into it is right and the output is still wrong. Rule out a shorted output first.'],
+        'Failure modes': ['Missing supply, ground or enable: more common than a dead chip.', 'Shorted supply pin: the rail is pulled down and the chip may get hot.', 'A damaged input or output, often from static or overvoltage.', 'A bad solder joint on one pin.']
+      }
+    }
+  };
+
+  // --- State ---
+  // { parts: [{ id, type, ref, x, y, dir }], wires: [[part id, terminal index, part id, terminal index]] }
+  const GRID = 20, WIDTH = 760, HEIGHT = 560;
+  const snap = n => Math.round(n / GRID) * GRID;
+  const terminalsOf = part => types[part.type].terminals(part);
+
+  // If this throws on malformed data, store.get() treats that as invalid.
+  function isValidSandbox({ parts, wires }) {
+    const byId = new Map(parts.map(part => [part.id, part]));
+    return byId.size === parts.length &&
+      parts.every(({ id, type, ref, x, y, dir }) => Number.isInteger(id) && Object.hasOwn(types, type) &&
+        typeof ref === 'string' && x % GRID === 0 && y % GRID === 0 && x >= 0 && x <= WIDTH && y >= 0 && y <= HEIGHT &&
+        (dir === 'down' || dir === 'right')) &&
+      wires.every(([a, i, b, j]) => terminalsOf(byId.get(a))[i] && terminalsOf(byId.get(b))[j]);
+  }
+
+  let { parts, wires } = store.get('sandbox', { parts: [], wires: [] }, isValidSandbox);
+  let selected = null;  // the data-key of a part or wire: 'part-3', 'wire-0'
+  let pending = null;   // the data-key of the terminal where a wire starts: 'terminal-3-0'
+
+  const partOf = id => parts.find(part => part.id === id);
+  const selectedPart = () => parts.find(part => `part-${part.id}` === selected);
+  const terminalAt = (id, i) => {
+    const part = partOf(id);
+    const [name, x, y, dx, dy] = terminalsOf(part)[i];
+    return { id, i, name, x: part.x + x, y: part.y + y, dx, dy };
+  };
+  const allTerminals = () => parts.flatMap(part => terminalsOf(part).map((_, i) => terminalAt(part.id, i)));
+
+  // Keeps the whole symbol and its labels on the canvas.
+  function place(part, x, y) {
+    const [left, top, width, height] = types[part.type].box(part);
+    const ends = terminalsOf(part);
+    const xs = [left, left + width, ...ends.map(end => end[1])], ys = [top, top + height, ...ends.map(end => end[2])];
+    const clamp = (n, values, size, after) =>
+      Math.min(Math.max(snap(n), Math.ceil((10 - Math.min(...values)) / GRID) * GRID), Math.floor((size - after - Math.max(...values)) / GRID) * GRID);
+    part.x = clamp(x, xs, WIDTH, 50);
+    part.y = clamp(y, ys, HEIGHT, 10);
+  }
+
+  // --- Wires ---
+  // Returns the corners of a wire that leaves each terminal in its own direction.
+  function route(a, b) {
+    if (a.x === b.x && a.y === b.y) return [];
+    const start = [a.x, a.y], end = [b.x, b.y];
+    const vertical = a.dx === 0;
+    const outA = [a.x + GRID * a.dx, a.y + GRID * a.dy], outB = [b.x + GRID * b.dx, b.y + GRID * b.dy];
+    if (vertical !== (b.dx === 0)) {
+      const corner = vertical ? [a.x, b.y] : [b.x, a.y];
+      const ahead = (from, [x, y]) => (x - from.x) * from.dx + (y - from.y) * from.dy >= 0;
+      if (ahead(a, corner) && ahead(b, corner)) return [start, corner, end];
+      return [start, outA, vertical ? [outB[0], outA[1]] : [outA[0], outB[1]], outB, end];
+    }
+    // Both leave along the same axis: u runs along it and w across it.
+    const point = (u, w) => vertical ? [w, u] : [u, w];
+    const [ua, wa] = point(...start), [ub, wb] = point(...end);
+    const sa = a.dx + a.dy, sb = b.dx + b.dy;
+    if (sa !== sb && (ub - ua) * sa >= 0) {
+      const middle = snap((ua + ub) / 2);
+      return [start, point(middle, wa), point(middle, wb), end];
+    }
+    if (sa === sb && wa !== wb) {
+      const beyond = sa > 0 ? Math.max(ua, ub) + GRID : Math.min(ua, ub) - GRID;
+      return [start, point(beyond, wa), point(beyond, wb), end];
+    }
+    const aside = Math.abs(wa - wb) < 120 ? Math.max(wa, wb) + 60 : snap((wa + wb) / 2);
+    return [start, outA, point(point(...outA)[0], aside), point(point(...outB)[0], aside), outB, end];
+  }
+
+  // Dots go where three or more lines of the same net meet. Terminals in the same place are connected.
+  function junctions(paths) {
+    const terminals = allTerminals();
+    const parent = {};
+    const net = node => node in parent ? net(parent[node]) : node;
+    const joined = ([from, to]) => { if (net(from) !== net(to)) parent[net(from)] = net(to); };
+    const drawn = paths.filter(path => path.length);
+    drawn.forEach(path => joined([String(path[0]), String(path.at(-1))]));
+
+    const candidates = new Map();
+    drawn.forEach(path => path.forEach(point => candidates.set(`${net(String(path[0]))}|${point}`, [net(String(path[0])), point])));
+    terminals.forEach(({ x, y }) => candidates.set(`${net(`${x},${y}`)}|${x},${y}`, [net(`${x},${y}`), [x, y]]));
+
+    return [...candidates.values()].filter(([name, [x, y]]) => {
+      const directions = new Set();
+      terminals.forEach(end => {
+        if (end.x === x && end.y === y && net(`${x},${y}`) === name) directions.add(`${-end.dx},${-end.dy}`);
+      });
+      drawn.filter(path => net(String(path[0])) === name).forEach(path => path.slice(1).forEach(([x2, y2], i) => {
+        const [x1, y1] = path[i];
+        const onSegment = x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && y >= Math.min(y1, y2) && y <= Math.max(y1, y2);
+        if (onSegment) [[x1, y1], [x2, y2]].forEach(([ex, ey]) => {
+          if (ex !== x || ey !== y) directions.add(`${Math.sign(ex - x)},${Math.sign(ey - y)}`);
+        });
+      }));
+      return directions.size >= 3;
+    }).map(([, point]) => point);
+  }
+
+  // --- Drawing ---
+  const element = id => document.getElementById(`sandbox-${id}`);
+  const canvas = element('canvas'), scroll = element('scroll'), listing = element('list');
+  const layer = name => canvas.querySelector(`[data-layer="${name}"]`);
+  canvas.style.cssText = `width:100%;min-width:${WIDTH}px;height:${HEIGHT}px`;
+
+  const symbol = part => types[part.type].draw({ ref: part.ref, value: types[part.type].value, dir: part.dir, x: 0, y: 0 });
+  const sample = type => ({ type, ref: types[type].ref ?? `${types[type].prefix}1`, dir: 'down' });
+  const toPath = points => points.length ? 'M' + points.map(point => point.join(' ')).join('L') : '';
+
+  const partHtml = part => {
+    const [x, y, width, height] = types[part.type].box(part);
+    const label = `${types[part.type].name} ${sym.esc(part.ref)}`;
+    return `<g data-id="${part.id}" transform="translate(${part.x} ${part.y})">
+      <g data-key="part-${part.id}" tabindex="0" role="button" aria-label="${label}">
+        <rect class="grab" x="${x}" y="${y}" width="${width}" height="${height}" rx="6"/>${symbol(part)}</g>
+      ${terminalsOf(part).map(([name, tx, ty], i) => `<g data-key="terminal-${part.id}-${i}" data-terminal tabindex="0" role="button" aria-label="${label}, ${name}">
+        <circle class="hit" cx="${tx}" cy="${ty}" r="12"/><circle class="end" cx="${tx}" cy="${ty}" r="4"/></g>`).join('')}
+    </g>`;
+  };
+
+  // Also runs while a part is dragged, so it must not replace the elements of the parts.
+  function renderWires() {
+    const paths = wires.map(([a, i, b, j]) => route(terminalAt(a, i), terminalAt(b, j)));
+    layer('wires').innerHTML = wires.map(([a, , b], i) => `<g data-key="wire-${i}" tabindex="0" role="button" aria-label="Wire from ${sym.esc(partOf(a).ref)} to ${sym.esc(partOf(b).ref)}">
+      <path class="hit" d="${toPath(paths[i])}"/><path class="line" d="${toPath(paths[i])}"/></g>`).join('');
+    layer('dots').innerHTML = junctions(paths).map(([x, y]) => sym.junction(x, y)).join('');
+    const terminals = allTerminals();
+    terminals.forEach(end => {
+      const connected = wires.some(([a, i, b, j]) => (a === end.id && i === end.i) || (b === end.id && j === end.i)) ||
+        terminals.some(other => other !== end && other.x === end.x && other.y === end.y);
+      canvas.querySelector(`[data-key="terminal-${end.id}-${end.i}"]`).toggleAttribute('data-connected', connected);
+    });
+    mark();
+  }
+
+  // Shows the selection, on the canvas and in the buttons and the text above it.
+  function mark() {
+    canvas.querySelectorAll('[data-key]').forEach(el =>
+      el.toggleAttribute('data-selected', el.dataset.key === selected || el.dataset.key === pending));
+    const part = selectedPart();
+    const button = action => document.querySelector(`#panel-sandbox [data-action="${action}"]`);
+    button('rotate').disabled = !part || !types[part.type].rotates;
+    button('details').disabled = !part;
+    button('delete').disabled = !selected;
+    button('clear').disabled = !parts.length;
+    const status = pending ? 'Now choose the terminal to connect to, or press Escape to cancel.'
+      : part ? `Selected: ${types[part.type].name} ${part.ref}`
+      : selected ? 'Selected: wire'
+      : parts.length ? 'Select a component or a wire to change it.' : 'The canvas is empty. Drag a component here, or press one in the list to add it.';
+    if (element('status').textContent !== status) element('status').textContent = status;
+  }
+
+  function render() {
+    const focused = canvas.contains(document.activeElement) ? document.activeElement.dataset.key ?? '' : null;
+    layer('parts').innerHTML = parts.map(partHtml).join('');
+    renderWires();
+    if (focused !== null) (canvas.querySelector(`[data-key="${focused}"]`) ?? canvas).focus({ preventScroll: true });
+  }
+
+  function save() {
+    store.set('sandbox', { parts, wires });
+    render();
+  }
+
+  // --- Changes ---
+  // x, y is where the middle of the symbol goes.
+  function add(type, x, y) {
+    const { prefix, ref } = types[type];
+    let number = 1;
+    while (parts.some(part => part.ref === `${prefix}${number}`)) number++;
+    const part = { id: Math.max(0, ...parts.map(({ id }) => id)) + 1, type, ref: ref ?? `${prefix}${number}`, x: 0, y: 0, dir: 'down' };
+    const [left, top, width, height] = types[type].box(part);
+    place(part, x - left - width / 2, y - top - height / 2);
+    parts.push(part);
+    selected = `part-${part.id}`;
+    pending = null;
+    save();
+  }
+
+  function rotate() {
+    const part = selectedPart();
+    if (!part || !types[part.type].rotates) return;
+    const turn = part.dir === 'down' ? 40 : -40;   // around the middle
+    part.dir = part.dir === 'down' ? 'right' : 'down';
+    place(part, part.x - turn, part.y + turn);
+    save();
+  }
+
+  function remove() {
+    const part = selectedPart();
+    if (part) {
+      parts = parts.filter(other => other !== part);
+      wires = wires.filter(([a, , b]) => a !== part.id && b !== part.id);
+    } else wires = wires.filter((_, i) => `wire-${i}` !== selected);
+    selected = pending = null;
+    save();
+  }
+
+  function connect(from, to) {
+    const [a, i] = from.split('-').slice(1).map(Number), [b, j] = to.split('-').slice(1).map(Number);
+    const exists = wires.some(wire => String(wire) === String([a, i, b, j]) || String(wire) === String([b, j, a, i]));
+    pending = null;
+    if (from !== to && !exists) wires.push([a, i, b, j]);
+    save();
+  }
+
+  // Pressing one terminal and then another connects them, as dragging between them does.
+  function pressTerminal(key) {
+    if (pending) return connect(pending, key);
+    pending = key;
+    selected = null;
+    mark();
+  }
+
+  // --- List: drag onto the canvas, or press to add in the middle ---
+  function preview(type) {
+    const part = sample(type);
+    const [left, top, width, height] = types[type].box(part);
+    const ends = terminalsOf(part);
+    const x1 = Math.min(left, ...ends.map(end => end[1])) - 4, x2 = Math.max(left + width, ...ends.map(end => end[1])) + 4;
+    const y1 = Math.min(top, ...ends.map(end => end[2])) - 4, y2 = Math.max(top + height, ...ends.map(end => end[2])) + 4;
+    return `<svg aria-hidden="true" class="schematic sandbox-thumb" viewBox="${x1} ${y1} ${x2 - x1} ${y2 - y1}">${symbol(part)}</svg>`;
+  }
+
+  listing.innerHTML = Object.entries(types).map(([type, { name }]) => `
+    <li class="w-28 shrink-0 rounded-lg border border-lab-line bg-lab-card text-center text-sm md:flex md:w-auto md:items-center md:text-left">
+      <button type="button" data-type="${type}" class="w-full cursor-grab touch-pan-x select-none rounded-lg p-2 hover:text-lab-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal md:flex md:min-w-0 md:flex-1 md:touch-pan-y md:items-center md:gap-2 md:text-left">
+        ${preview(type)}<span class="mt-1 block text-xs md:mt-0">${name}</span></button>
+      <a href="#component-${type}" draggable="false" aria-label="Details: ${name}" class="block rounded-lg px-2 pb-2 text-xs text-lab-signal underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal md:py-3">Details</a>
+    </li>`).join('');
+
+  let carried = null;   // { type, x, y, ghost }: ghost is the symbol that follows the pointer
+  let dragged = false;  // the click that ends a drag must not add another component
+
+  listing.addEventListener('pointerdown', event => {
+    const button = event.target.closest('[data-type]');
+    if (!button || event.button || carried) return;
+    dragged = false;
+    carried = { type: button.dataset.type, x: event.clientX, y: event.clientY, id: event.pointerId };
+    button.setPointerCapture(event.pointerId);
+  });
+  listing.addEventListener('pointermove', event => {
+    if (event.pointerId !== carried?.id) return;
+    if (!carried.ghost) {
+      if (Math.hypot(event.clientX - carried.x, event.clientY - carried.y) < 6) return;
+      dragged = true;
+      const part = sample(carried.type);
+      const [left, top, width, height] = types[carried.type].box(part);
+      carried.ghost = document.createElement('div');
+      carried.ghost.className = 'sandbox-ghost';
+      carried.ghost.innerHTML = `<svg class="schematic"><g transform="translate(${-left - width / 2} ${-top - height / 2})">${symbol(part)}</g></svg>`;
+      document.body.append(carried.ghost);
+    }
+    carried.ghost.style.transform = `translate(${event.clientX}px, ${event.clientY}px)`;
+  });
+  function drop(event) {
+    if (event.pointerId !== carried?.id) return;
+    const { type, ghost } = carried;
+    carried = null;
+    ghost?.remove();
+    const view = scroll.getBoundingClientRect(), { left, top } = canvas.getBoundingClientRect();
+    const { clientX: x, clientY: y } = event;
+    if (ghost && event.type === 'pointerup' && x >= view.left && x <= view.right && y >= view.top && y <= view.bottom) add(type, x - left, y - top);
+  }
+  listing.addEventListener('pointerup', drop);
+  listing.addEventListener('pointercancel', drop);
+  listing.addEventListener('click', event => {
+    const type = event.target.closest('[data-type]')?.dataset.type;
+    if (!type || (dragged && event.detail)) return;
+    const step = parts.length % 8 * 2 * GRID;   // so that new components don't cover each other
+    add(type, scroll.scrollLeft + Math.min(scroll.clientWidth, WIDTH) / 2 - 60 + step / 2, 120 + step);
+  });
+
+  // --- Canvas: move components and draw wires ---
+  let gesture = null;   // { id, key, x, y, moved, part, startX, startY }
+  const position = event => {
+    const { left, top } = canvas.getBoundingClientRect();
+    return [event.clientX - left, event.clientY - top];
+  };
+
+  canvas.addEventListener('pointerdown', event => {
+    if (event.button || gesture) return;
+    const key = event.target.closest('[data-key]')?.dataset.key ?? null;
+    const isTerminal = Boolean(key?.startsWith('terminal'));
+    if (!isTerminal) { selected = key; pending = null; mark(); }
+    if (!key) return;
+    const part = selectedPart();
+    gesture = { id: event.pointerId, key, isTerminal, part, x: event.clientX, y: event.clientY, startX: part?.x, startY: part?.y };
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener('pointermove', event => {
+    if (event.pointerId !== gesture?.id) return;
+    const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y;
+    if (!gesture.moved && Math.hypot(dx, dy) < 6) return;
+    gesture.moved = true;
+    if (gesture.isTerminal) {
+      const { x, y } = terminalAt(...gesture.key.split('-').slice(1).map(Number));
+      layer('preview').setAttribute('d', toPath([[x, y], position(event)]));
+    } else if (gesture.part) {
+      const { part } = gesture;
+      place(part, gesture.startX + dx, gesture.startY + dy);
+      canvas.querySelector(`[data-id="${part.id}"]`).setAttribute('transform', `translate(${part.x} ${part.y})`);
+      renderWires();
+    }
+  });
+  function release(event) {
+    if (event.pointerId !== gesture?.id) return;
+    const { key, isTerminal, moved } = gesture;
+    gesture = null;
+    layer('preview').setAttribute('d', '');
+    if (!isTerminal) { if (moved) save(); return; }
+    if (event.type === 'pointercancel') return;
+    if (!moved) return pressTerminal(key);
+    const [x, y] = position(event);
+    const distance = end => Math.hypot(end.x - x, end.y - y);
+    const [nearest] = allTerminals().filter(end => `terminal-${end.id}-${end.i}` !== key).sort((a, b) => distance(a) - distance(b));
+    if (nearest && distance(nearest) <= 20) connect(key, `terminal-${nearest.id}-${nearest.i}`);
+  }
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+
+  // A finger on a part or terminal drags it; anywhere else it scrolls. The CSS touch-action property
+  // is not reliable inside an SVG.
+  canvas.addEventListener('touchstart', event => {
+    if (layer('parts').contains(event.target)) event.preventDefault();
+  }, { passive: false });
+
+  // Moving to a part or wire with Tab selects it.
+  canvas.addEventListener('focusin', event => {
+    const { key } = event.target.dataset;
+    if (!key || key.startsWith('terminal') || key === selected || gesture) return;
+    selected = key;
+    mark();
+  });
+  canvas.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.altKey || event.metaKey || gesture) return;
+    const { key } = event.target.dataset;
+    const part = selectedPart();
+    const [dx, dy] = { ArrowLeft: [-GRID, 0], ArrowRight: [GRID, 0], ArrowUp: [0, -GRID], ArrowDown: [0, GRID] }[event.key] ?? [];
+    if (dx !== undefined && part) { place(part, part.x + dx, part.y + dy); save(); }
+    else if ((event.key === 'Enter' || event.key === ' ') && key?.startsWith('terminal')) pressTerminal(key);
+    else if ((event.key === 'Delete' || event.key === 'Backspace') && selected) remove();
+    else if (event.key.toLowerCase() === 'r' && part) rotate();
+    else if (event.key === 'Escape') { selected = pending = null; mark(); }
+    else return;
+    event.preventDefault();
+  });
+
+  element('editor').addEventListener('click', event => {
+    const action = event.target.closest('[data-action]')?.dataset.action;
+    if (action === 'rotate') rotate();
+    if (action === 'delete') remove();
+    if (action === 'details') location.hash = `component-${selectedPart().type}`;
+    if (action === 'clear' && confirm('Remove every component and wire from the canvas?')) {
+      parts = [];
+      wires = [];
+      selected = pending = null;
+      save();
+    }
+  });
+
+  // --- Details pages: #component-<type>, so that links and the browser's Back button work ---
+  // Returns whether a details page is open.
+  function showDetails() {
+    const type = location.hash.replace('#component-', '');
+    const open = Object.hasOwn(types, type);
+    element('editor').hidden = open;
+    element('details').hidden = !open;
+    if (!open) return false;
+    const { name, intro, details, terminals } = types[type];
+    const part = sample(type);
+    const ends = terminals(part).map(end => end[0]);
+    element('details').innerHTML = `
+      <a href="#sandbox" class="text-sm text-lab-signal underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal">← Back to the sandbox</a>
+      <h2 id="sandbox-details-title" tabindex="-1" class="mt-3 text-xl font-semibold outline-none">${name}</h2>
+      <p class="mt-1 max-w-3xl text-lab-muted">${intro}</p>
+      <div class="mt-4 rounded-xl border border-lab-line bg-lab-card p-4">
+        ${sym.schematic({ label: `Symbol: ${name}`, width: 200, height: 160, body: [`<g transform="translate(${{ nmos: '60 80', pmos: '60 80', chip: '40 40', supply: '100 100', ground: '100 60', net: '80 80' }[type] ?? '100 40'})">${symbol(part)}</g>`] })}
+        <p class="mt-2 text-center text-sm text-lab-muted">${ends.length > 1 ? `Terminals: ${ends.join(', ')}` : 'One terminal'}</p>
+      </div>
+      <div class="mt-4 grid gap-4 md:grid-cols-2">${Object.entries(details).map(([heading, items]) => `
+        <section class="rounded-xl border border-lab-line bg-lab-card p-4">
+          <h3 class="font-semibold text-lab-signal">${heading}</h3>
+          <ul class="mt-2 list-disc space-y-1 pl-5 text-sm">${items.map(item => `<li>${item}</li>`).join('')}</ul>
+        </section>`).join('')}
+      </div>`;
+    return true;
+  }
+  addEventListener('hashchange', () => {
+    if (!showDetails()) return;
+    scrollTo(0, 0);
+    document.getElementById('sandbox-details-title').focus({ preventScroll: true });
+  });
+
+  showDetails();
+  render();
+}
+</script>
+<!-- ===== END TAB 4 ===== -->
+
 </main>
 
 <!-- ===== APP SHELL: tabs and resistor switch ===== -->
@@ -1216,8 +1786,21 @@
     });
   }
 
+  // The address can open the sandbox or a component's details page (see showDetails).
+  function followHash() {
+    if (/^#(sandbox$|component-)/.test(location.hash)) selectTab(document.getElementById('tab-sandbox'));
+  }
+  addEventListener('hashchange', followHash);
+  followHash();
+
+  // A chosen tab replaces what the address says, so that a reload doesn't go back to it.
+  function chooseTab(tab) {
+    selectTab(tab);
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  }
+
   tabs.forEach((tab, i) => {
-    tab.addEventListener('click', () => selectTab(tab));
+    tab.addEventListener('click', () => chooseTab(tab));
     tab.addEventListener('keydown', event => {
       const target = {
         ArrowRight: tabs[(i + 1) % tabs.length],
@@ -1227,7 +1810,7 @@
       }[event.key];
       if (!target || event.ctrlKey || event.altKey || event.metaKey) return;
       event.preventDefault();
-      selectTab(target);
+      chooseTab(target);
       target.focus();
     });
   });
