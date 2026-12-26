@@ -40,14 +40,19 @@
   .schematic [data-closed="true"] .blade-open,
   .schematic [data-closed="false"] .blade-closed { display: none; }
 
-  /* Current/signal flow: data-flow="forward" or "reverse" (see setFlow). */
+  /* A part that is not fitted. */
+  .schematic [data-removed] { opacity: .25; }
+
+  /* Current/signal flow: data-flow="forward", "reverse" or "ac" (see setFlow). */
   .schematic [data-flow] { --stroke: var(--lab-live); }
   .schematic [data-flow] .dashes {
     stroke: var(--lab-signal); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 5 11;
     animation: flow .8s linear infinite;
   }
   .schematic [data-flow="reverse"] .dashes { animation-direction: reverse; }
+  .schematic [data-flow="ac"] .dashes { animation: flow-ac .7s ease-in-out infinite alternate; }
   @keyframes flow { from { stroke-dashoffset: 16; } to { stroke-dashoffset: 0; } }
+  @keyframes flow-ac { from { stroke-dashoffset: 8; } to { stroke-dashoffset: -8; } }
   @media (prefers-reduced-motion: reduce) { .schematic [data-flow] .dashes { animation: none; } }
 
   /* Fault highlight: data-fault="fault" (red) or "suspect" (amber) (see setFault). Wins over flow. */
@@ -70,7 +75,7 @@
   };
 </script>
 
-<!-- ===== SHARED HELPERS: storage and schematic symbols ===== -->
+<!-- ===== SHARED HELPERS: storage, schematic symbols and the subcircuits built from them ===== -->
 <script>
   // --- Storage ---
   // Never throws. get() returns the fallback when the data is missing, corrupt, blocked or
@@ -167,8 +172,10 @@
         '<rect class="line resistor-iec" x="20" y="-8" width="40" height="16"/>' +
         '<path class="line resistor-us" d="M20 0L23.3 -8L30 8L36.7 -8L43.3 8L50 -8L56.7 8L60 0"/>'),
 
+      // removed: true draws it faintly, as a part that is not fitted.
       capacitor: part => twoTerminal(part,
-        conductor('M0 0H36') + conductor('M44 0H80') + line('M36 -14V14M44 -14V14')),
+        conductor('M0 0H36') + conductor('M44 0H80') + line('M36 -14V14M44 -14V14'),
+        part.removed ? ' data-removed' : ''),
 
       // To operate a drawn switch, set data-closed on its [data-ref] element.
       switch: part => twoTerminal(part,
@@ -222,12 +229,157 @@
   }
 
   // Animates current or signal flow: setFlow(panel, '[data-wire="top"], [data-ref="R1"]'),
-  // 'reverse' for the other direction, or null to stop.
+  // 'reverse' for the other direction, 'ac' for back and forth, or null to stop.
   function setFlow(root, selector, direction = 'forward') {
     root.querySelectorAll(selector).forEach(el => {
       if (direction) el.dataset.flow = direction; else delete el.dataset.flow;
     });
   }
+
+  // Changes a component's value text: setValue(panel, 'R1', '22 kΩ'). It must have been drawn with a value.
+  function setValue(root, ref, value) {
+    root.querySelectorAll(`[data-ref="${CSS.escape(ref)}"] .value`).forEach(el => { el.textContent = value; });
+  }
+
+  // Three significant digits and a unit prefix: format(0.00033, 'A') is '330 µA'.
+  function format(number, unit) {
+    const size = Number(Math.abs(number).toPrecision(3));
+    if (size === 0) return `0 ${unit}`;
+    const [scale, prefix] = [[1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n']]
+      .find(([scale]) => size >= scale) ?? [1e-9, 'n'];
+    return `${number < 0 ? '−' : ''}${Number((size / scale).toPrecision(3))} ${prefix}${unit}`;
+  }
+
+  // --- Subcircuits ---
+  // The half that pullUp and pullDown share: the net between R1 and S1, and the chip that reads it.
+  const inputPin = (IN, U1) => [
+    sym.wire([[80, 130], [80, 150]], 'middle'),
+    sym.wire([[80, 140], [210, 140]], 'input'),
+    sym.wire([[140, 140], [140, 110]]),
+    sym.junction(80, 140),
+    sym.junction(140, 140),
+    sym.netLabel({ ref: 'IN', value: IN, x: 140, y: 110 }),
+    sym.block({ ref: 'U1', value: U1, x: 230, y: 105, height: 70, pins: [{ name: 'IN', side: 'left', at: 35 }] }),
+    sym.ground({ x: 80, y: 230 })
+  ];
+
+  // Each function returns an SVG string. Pass a value text for any component by its ref, and a label
+  // for screen readers that fits your values. A puzzle can then highlight the faulty component:
+  //
+  //   element.innerHTML = circuits.divider({ VIN: '12 V', R2: '0.2 Ω', VOUT: '0 V' });
+  //   setFault(element, 'R2');
+  //
+  // The second argument of sym.wire is the name to use with setFlow.
+  const circuits = {
+    divider: ({ VIN = '12 V', R1 = '10 kΩ', R2 = '10 kΩ', VOUT = '6 V',
+      label = 'Voltage divider: VIN feeds R1 in series with R2 to GND. VOUT is taken between them.' } = {}) =>
+      sym.schematic({ label, width: 320, height: 300, body: [
+        sym.supply({ ref: 'VIN', value: VIN, x: 120, y: 60 }),
+        sym.resistor({ ref: 'R1', value: R1, x: 120, y: 60, labelSide: 'left' }),
+        sym.wire([[120, 140], [120, 160]], 'middle'),
+        sym.wire([[120, 150], [220, 150]], 'vout'),
+        sym.junction(120, 150),
+        sym.netLabel({ ref: 'VOUT', value: VOUT, x: 220, y: 150 }),
+        sym.resistor({ ref: 'R2', value: R2, x: 120, y: 160, labelSide: 'left' }),
+        sym.ground({ x: 120, y: 240 })
+      ] }),
+
+    // closed: whether S1 is pressed. IN is the voltage at the input, U1 the level it reads.
+    pullUp: ({ closed = false, VCC = '3.3 V', R1 = '10 kΩ', IN = '3.3 V', U1 = 'HIGH',
+      label = 'Pull-up: R1 connects VCC to the input IN of U1. Switch S1 connects IN to GND.' } = {}) =>
+      sym.schematic({ label, width: 320, height: 285, body: [
+        sym.supply({ ref: 'VCC', value: VCC, x: 80, y: 50 }),
+        sym.resistor({ ref: 'R1', value: R1, x: 80, y: 50, labelSide: 'left' }),
+        sym.switch({ ref: 'S1', closed, x: 80, y: 150, labelSide: 'left' }),
+        ...inputPin(IN, U1)
+      ] }),
+
+    pullDown: ({ closed = false, VCC = '3.3 V', R1 = '10 kΩ', IN = '0 V', U1 = 'LOW',
+      label = 'Pull-down: R1 connects the input IN of U1 to GND. Switch S1 connects IN to VCC.' } = {}) =>
+      sym.schematic({ label, width: 320, height: 285, body: [
+        sym.supply({ ref: 'VCC', value: VCC, x: 80, y: 50 }),
+        sym.switch({ ref: 'S1', closed, x: 80, y: 50, labelSide: 'left' }),
+        sym.resistor({ ref: 'R1', value: R1, x: 80, y: 150, labelSide: 'left' }),
+        ...inputPin(IN, U1)
+      ] }),
+
+    // removed: draws C1 as not fitted. RWIRE is the resistance of the supply and its wiring.
+    decoupling: ({ removed = false, VIN = '3.3 V', RWIRE = '2 Ω', C1 = '100 nF', VDD = '3.3 V', U1 = 'idle',
+      label = 'Decoupling: VIN feeds the VDD pin of U1 through the wiring resistance RWIRE. C1 sits from VDD to GND, next to U1.' } = {}) =>
+      sym.schematic({ label, width: 330, height: 290, body: [
+        sym.supply({ ref: 'VIN', value: VIN, x: 40, y: 80 }),
+        sym.wire([[40, 80], [60, 80]], 'vin'),
+        sym.resistor({ ref: 'RWIRE', value: RWIRE, x: 60, y: 80, dir: 'right' }),
+        sym.wire([[140, 80], [165, 80]], 'supply'),
+        sym.wire([[165, 80], [265, 80], [265, 110]], 'load'),
+        sym.wire([[165, 80], [165, 110]], 'cap'),
+        sym.capacitor({ ref: 'C1', value: C1, removed, x: 165, y: 110, labelSide: 'left' }),
+        sym.wire([[165, 190], [165, 230], [265, 230]], 'cap-return'),
+        sym.wire([[215, 80], [215, 45]]),
+        sym.netLabel({ ref: 'VDD', value: VDD, x: 215, y: 45 }),
+        sym.block({ ref: 'U1', value: U1, x: 225, y: 130, height: 70,
+          pins: [{ name: 'VDD', side: 'top', at: 40 }, { name: 'GND', side: 'bottom', at: 40 }] }),
+        sym.wire([[265, 220], [265, 230]], 'load-return'),
+        sym.junction(165, 80), sym.junction(215, 80), sym.junction(265, 230),
+        sym.ground({ x: 265, y: 230 })
+      ] }),
+
+    lowPass: ({ VIN = '1 V', R1 = '1 kΩ', C1 = '100 nF', VOUT = '1 V',
+      label = 'RC low-pass filter: the signal VIN passes through R1 to VOUT. C1 connects VOUT to GND.' } = {}) =>
+      sym.schematic({ label, width: 320, height: 215, body: [
+        sym.netLabel({ ref: 'VIN', value: VIN, x: 60, y: 70, labelSide: 'left' }),
+        sym.wire([[64, 70], [80, 70]], 'vin'),
+        sym.resistor({ ref: 'R1', value: R1, x: 80, y: 70, dir: 'right' }),
+        sym.wire([[160, 70], [190, 70]], 'middle'),
+        sym.wire([[190, 70], [240, 70]], 'vout'),
+        sym.junction(190, 70),
+        sym.netLabel({ ref: 'VOUT', value: VOUT, x: 240, y: 70 }),
+        sym.capacitor({ ref: 'C1', value: C1, x: 190, y: 70 }),
+        sym.ground({ x: 190, y: 150 })
+      ] }),
+
+    // N-channel, low side: EN drives the gate directly.
+    lowSide: ({ VIN = '12 V', EN = '0 V', GATE = '0 V', R1 = '10 kΩ', Q1 = 'N-channel', LOAD = '120 Ω',
+      label = 'N-channel low-side switch: VIN feeds LOAD, then the drain of Q1. The source of Q1 is at GND. EN drives the gate, and R1 connects the gate to GND.' } = {}) =>
+      sym.schematic({ label, width: 340, height: 315, body: [
+        sym.supply({ ref: 'VIN', value: VIN, x: 220, y: 50 }),
+        sym.block({ ref: 'LOAD', value: LOAD, x: 180, y: 70, height: 50,
+          pins: [{ side: 'top', at: 40 }, { side: 'bottom', at: 40 }] }),
+        sym.nmos({ ref: 'Q1', value: Q1, x: 160, y: 180 }),
+        sym.ground({ x: 220, y: 220 }),
+        sym.netLabel({ ref: 'EN', value: EN, x: 50, y: 180, labelSide: 'left' }),
+        sym.wire([[54, 180], [90, 180]], 'en'),
+        sym.wire([[90, 180], [160, 180]], 'gate'),
+        sym.wire([[105, 180], [105, 150]]),
+        sym.junction(90, 180), sym.junction(105, 180),
+        sym.netLabel({ ref: 'GATE', value: GATE, x: 105, y: 150 }),
+        sym.resistor({ ref: 'R1', value: R1, x: 90, y: 180, labelSide: 'left' }),
+        sym.ground({ x: 90, y: 260 })
+      ] }),
+
+    // P-channel, high side: EN drives Q2, which pulls the gate of Q1 down. R1 pulls it up to VIN.
+    highSide: ({ VIN = '12 V', EN = '0 V', GATE = '12 V', R1 = '10 kΩ', Q1 = 'P-channel', Q2 = 'N-channel', LOAD = '120 Ω',
+      label = 'P-channel high-side switch: the source of Q1 is at VIN and its drain feeds LOAD, which returns to GND. R1 connects the gate of Q1 to VIN. EN drives the gate of Q2, a small N-channel MOSFET that connects the gate of Q1 to GND.' } = {}) =>
+      sym.schematic({ label, width: 340, height: 315, body: [
+        sym.supply({ ref: 'VIN', value: VIN, x: 255, y: 50 }),
+        sym.wire([[255, 50], [255, 90]], 'source'),
+        sym.wire([[255, 50], [120, 50]], 'pull-up'),
+        sym.junction(255, 50),
+        sym.resistor({ ref: 'R1', value: R1, x: 120, y: 50, labelSide: 'left' }),
+        sym.wire([[120, 130], [195, 130]], 'gate'),
+        sym.wire([[140, 130], [140, 100]]),
+        sym.junction(120, 130), sym.junction(140, 130),
+        sym.netLabel({ ref: 'GATE', value: GATE, x: 140, y: 100 }),
+        sym.pmos({ ref: 'Q1', value: Q1, x: 195, y: 130 }),
+        sym.block({ ref: 'LOAD', value: LOAD, x: 215, y: 190, height: 50,
+          pins: [{ side: 'top', at: 40 }, { side: 'bottom', at: 40 }] }),
+        sym.ground({ x: 255, y: 260 }),
+        sym.netLabel({ ref: 'EN', value: EN, x: 46, y: 170, labelSide: 'left' }),
+        sym.wire([[50, 170], [60, 170]], 'en'),
+        sym.nmos({ ref: 'Q2', value: Q2, x: 60, y: 170 }),
+        sym.ground({ x: 120, y: 210 })
+      ] })
+  };
 </script>
 </head>
 
@@ -271,28 +423,367 @@
 <!-- ===== TAB 1: SUBCIRCUITS ===== -->
 <section id="panel-subcircuits" role="tabpanel" aria-labelledby="tab-subcircuits" tabindex="0">
   <h2 class="text-lg font-semibold">Subcircuits</h2>
-  <p class="mt-1 text-lab-muted">Interactive building blocks are coming here. For now, a sample schematic:</p>
-  <figure class="mt-4 rounded-xl border border-lab-line bg-lab-card p-4">
-    <div id="sample-schematic"></div>
-    <figcaption class="mt-3 text-center text-sm text-lab-muted">Voltage divider: two equal resistors halve VIN.</figcaption>
-  </figure>
+  <p class="mt-1 text-lab-muted">Five building blocks found in almost every schematic. Change a control and watch the circuit respond. Moving dashes show where current flows.</p>
+  <nav id="lesson-nav" aria-label="Subcircuits" class="mt-4 flex scroll-mt-4 flex-wrap gap-2"></nav>
+  <div id="lessons"></div>
 </section>
 <script>
 {
-  document.getElementById('sample-schematic').innerHTML = sym.schematic({
-    label: 'Voltage divider: VIN, 12 V, feeds R1 in series with R2 to GND. VOUT, 6 V, is taken between them.',
-    width: 320, height: 300,
-    body: [
-      sym.supply({ ref: 'VIN', value: '12 V', x: 120, y: 60 }),
-      sym.resistor({ ref: 'R1', value: '10 kΩ', x: 120, y: 60, labelSide: 'left' }),
-      sym.wire([[120, 140], [120, 160]], 'middle'),
-      sym.wire([[120, 150], [220, 150]], 'vout'),
-      sym.junction(120, 150),
-      sym.netLabel({ ref: 'VOUT', value: '6 V', x: 220, y: 150 }),
-      sym.resistor({ ref: 'R2', value: '10 kΩ', x: 120, y: 160, labelSide: 'left' }),
-      sym.ground({ x: 120, y: 240 })
-    ]
+  // --- Controls: a lesson's state holds the value of each control by its name ---
+  const slider = (name, label, { min, max, value, show }) => ({
+    show: { [name]: show },
+    html: `<label class="block text-sm">
+      <span class="flex justify-between gap-3"><span>${label}</span><output data-output="${name}" class="font-semibold text-lab-signal"></output></span>
+      <input type="range" name="${name}" min="${min}" max="${max}" value="${value}" autocomplete="off" class="mt-1 h-8 w-full cursor-pointer accent-lab-signal">
+    </label>`
   });
+  // options: { value: 'Text' }. The first one is selected.
+  const choice = (name, label, options) => ({
+    html: `<fieldset class="text-sm"><legend class="mb-1">${label}</legend>
+      <div class="flex rounded-lg border border-lab-line bg-lab-bg p-1">${Object.entries(options).map(([value, text], i) => `
+        <label class="relative flex-1 cursor-pointer text-center">
+          <input type="radio" name="${name}" value="${value}"${i ? '' : ' checked'} autocomplete="off" class="peer sr-only">
+          <span class="flex h-full items-center justify-center rounded-md px-2 py-2 text-lab-muted peer-checked:bg-lab-signal peer-checked:font-semibold peer-checked:text-lab-bg peer-focus-visible:ring-2 peer-focus-visible:ring-lab-ink">${text}</span>
+        </label>`).join('')}
+      </div></fieldset>`
+  });
+
+  // --- Small graph: traces are { at, color, dashed }, where at(x) gives y; both run from 0 to 1 ---
+  const plot = ({ label, traces, dot, texts }) => {
+    const px = x => 10 + 300 * x, py = y => 130 - 110 * y;
+    const path = at => Array.from({ length: 401 }, (_, i) => `${px(i / 400).toFixed(1)} ${py(at(i / 400)).toFixed(1)}`).join('L');
+    return `<svg class="schematic" role="img" aria-label="${label}" viewBox="0 0 320 152" style="max-width:448px">` +
+      '<path class="line" style="--stroke:var(--lab-line)" d="M10 14V134H310"/>' +
+      traces.map(({ at, color, dashed }) =>
+        `<path class="line" style="--stroke:var(--lab-${color})"${dashed ? ' stroke-dasharray="4 5"' : ''} d="M${path(at)}"/>`).join('') +
+      (dot ? `<circle class="solid" style="--stroke:var(--lab-ink)" cx="${px(dot[0])}" cy="${py(dot[1])}" r="5"/>` : '') +
+      texts.map(([x, y, text, color, anchor = 'start']) =>
+        `<text class="pin" x="${x}" y="${y}" text-anchor="${anchor}" style="fill:var(--lab-${color})">${text}</text>`).join('') + '</svg>';
+  };
+
+  // --- Fixed values, in volts, ohms, farads, amps and seconds ---
+  const DIVIDER = { vin: 12 };
+  const PULL = { vcc: 3.3, r: 10e3 };
+  const DECOUPLING = { vin: 3.3, r: 2, c: 100e-9, burst: 0.5, time: 50e-9, minimum: 3 };
+  const FILTER = { vin: 1, r: 1e3, c: 100e-9 };
+  const MOSFET = { vin: 12, en: 5, r: 10e3, load: 120 };
+
+  const kilohms = n => format(n * 1e3, 'Ω');
+  const frequency = step => 10 ** (1 + step / 100);   // slider steps to 10 Hz ... 100 kHz
+
+  // VDD during and after one burst that starts at t = 0.
+  function supplyAtPin(t, fitted) {
+    const { vin, r, c, burst, time } = DECOUPLING;
+    if (t < 0) return vin;
+    if (!fitted) return t <= time ? vin - burst * r : vin;
+    const drop = burst * r * (1 - Math.exp(-Math.min(t, time) / (r * c)));
+    return vin - (t <= time ? drop : drop * Math.exp(-(t - time) / (r * c)));
+  }
+
+  // --- The five lessons ---
+  // circuit(state) picks the drawing: [name in circuits, its options]. It is redrawn only when these change.
+  // update(state) returns what to show: values by ref, forward/reverse/ac flow by ref or wire name,
+  // readout rows, a status sentence, and an optional graph.
+  const lessons = [
+    {
+      id: 'divider', name: 'Voltage divider',
+      intro: 'Two resistors in series share the input voltage. The tap between them gives a smaller voltage.',
+      controls: [
+        slider('r1', 'R1', { min: 1, max: 100, value: 10, show: kilohms }),
+        slider('r2', 'R2', { min: 1, max: 100, value: 10, show: kilohms })
+      ],
+      circuit: () => ['divider', {}],
+      update({ r1, r2 }) {
+        const { vin } = DIVIDER;
+        const vout = vin * r2 / (r1 + r2);
+        const current = vin / ((r1 + r2) * 1e3);
+        return {
+          values: { VIN: format(vin, 'V'), R1: kilohms(r1), R2: kilohms(r2), VOUT: format(vout, 'V') },
+          forward: ['VIN', 'R1', 'middle', 'R2', 'GND'],
+          readout: [['VOUT', format(vout, 'V')], ['Current', format(current, 'A')],
+            ['Across R1', format(vin - vout, 'V')], ['Across R2', format(vout, 'V')]],
+          status: `VOUT = VIN × R2 / (R1 + R2) = ${vin} V × ${r2} / (${r1} + ${r2}) = ${format(vout, 'V')}. ` +
+            `Ohm's law gives the current: ${vin} V / ${kilohms(r1 + r2)} = ${format(current, 'A')}, the same in both resistors.`
+        };
+      },
+      notes: {
+        'Function': ['Turns a voltage into a smaller one, set by the ratio of <code>R1</code> and <code>R2</code>.',
+          'The larger resistor gets the larger share of the voltage.'],
+        'Where it\'s found': ['Scaling a battery voltage so that a chip can measure it.',
+          'Setting the output of a voltage regulator, at its feedback pin (<code>FB</code>).'],
+        'Failure modes': ['<code>R1</code> open (broken): <code>VOUT</code> falls to 0 V.',
+          '<code>R2</code> open: <code>VOUT</code> rises to <code>VIN</code>, which can damage what it feeds.',
+          '<code>R2</code> shorted: <code>VOUT</code> is 0 V.']
+      },
+      simplified: 'Nothing is connected to VOUT, so no current flows out there. A real load draws current and pulls VOUT lower, so a divider is for signals, not for power.'
+    },
+    {
+      id: 'pull', name: 'Pull-up / pull-down',
+      intro: 'A digital input must always see a clear HIGH or LOW. A resistor sets the level while the switch is open.',
+      controls: [
+        choice('type', 'Resistor', { up: 'Pull-up', down: 'Pull-down' }),
+        choice('s1', 'Switch S1', { open: 'Released', closed: 'Pressed' })
+      ],
+      circuit: ({ type, s1 }) => [type === 'up' ? 'pullUp' : 'pullDown', { closed: s1 === 'closed' }],
+      update({ type, s1 }) {
+        const { vcc, r } = PULL;
+        const up = type === 'up', closed = s1 === 'closed';
+        const high = up !== closed;
+        const rail = up ? 'VCC' : 'GND', other = up ? 'GND' : 'VCC';
+        const current = closed ? vcc / r : 0;
+        return {
+          values: { VCC: format(vcc, 'V'), R1: format(r, 'Ω'), IN: format(high ? vcc : 0, 'V'), U1: high ? 'HIGH' : 'LOW' },
+          forward: closed ? ['VCC', 'R1', 'middle', 'S1', 'GND'] : [],
+          readout: [['Logic level', high ? 'HIGH (1)' : 'LOW (0)'], ['Voltage at IN', format(high ? vcc : 0, 'V')],
+            ['Switch S1', closed ? 'Pressed (closed)' : 'Released (open)'], ['Current in R1', format(current, 'A')]],
+          status: closed
+            ? `S1 connects IN straight to ${other}, so IN is ${high ? 'HIGH' : 'LOW'}. Current flows from VCC to GND through R1 and S1. R1 limits it to ${format(vcc, 'V')} / ${format(r, 'Ω')} = ${format(current, 'A')}.`
+            : `S1 is open, so no current flows. With no current, R1 has no voltage across it, and IN sits at the same voltage as ${rail}: ${high ? 'HIGH' : 'LOW'}.`
+        };
+      },
+      notes: {
+        'Function': ['Gives an input a known level when nothing else drives it.',
+          'Pull-up: HIGH until pressed. Pull-down: LOW until pressed.',
+          'Limits the current when the switch closes. Without <code>R1</code> it would short <code>VCC</code> to <code>GND</code>.'],
+        'Where it\'s found': ['Buttons, and reset and enable pins (<code>RST#</code>, <code>EN</code>).',
+          'I²C data lines (<code>SDA</code>, <code>SCL</code>), which need pull-ups.'],
+        'Failure modes': ['<code>R1</code> open or missing: the released input "floats" and reads HIGH or LOW at random.',
+          '<code>S1</code> stuck closed: the input always reads as pressed.',
+          '<code>R1</code> far too small: current is wasted on every press.']
+      },
+      simplified: 'The input pin draws no current and S1 is a perfect switch. Real pins leak a tiny current, and real contacts bounce for a few milliseconds.'
+    },
+    {
+      id: 'decoupling', name: 'Decoupling capacitor',
+      intro: 'A chip (IC) draws current in short bursts. A capacitor stores charge, like a tiny rechargeable tank, and placed beside the chip it supplies those bursts.',
+      controls: [
+        choice('c1', 'Capacitor C1', { fitted: 'Fitted', removed: 'Removed' }),
+        choice('u1', 'Load current of U1', { idle: 'Idle: 0 mA', burst: `Burst: ${format(DECOUPLING.burst, 'A')}` })
+      ],
+      circuit: ({ c1 }) => ['decoupling', { removed: c1 === 'removed' }],
+      update({ c1, u1 }) {
+        const { vin, r, c, burst, time, minimum } = DECOUPLING;
+        const fitted = c1 === 'fitted', busy = u1 === 'burst';
+        const vdd = busy ? supplyAtPin(time, fitted) : vin;
+        const fromSupply = (vin - vdd) / r;
+        const fromCap = busy ? burst - fromSupply : 0;
+        const start = 40e-9, span = 400e-9;
+        const level = v => (v - 2.2) / 1.2;
+        const trace = withCap => x => level(supplyAtPin(x * span - start, withCap));
+        return {
+          values: { VIN: format(vin, 'V'), RWIRE: format(r, 'Ω'), C1: fitted ? format(c, 'F') : 'removed',
+            VDD: format(vdd, 'V'), U1: busy ? format(burst, 'A') : 'idle' },
+          forward: busy ? ['VIN', 'vin', 'RWIRE', 'supply', 'load', 'U1', 'load-return', 'GND'] : [],
+          reverse: busy && fitted ? ['cap', 'C1', 'cap-return'] : [],
+          readout: [['VDD at the IC pin', format(vdd, 'V')], ['Dip in VDD', format(vin - vdd, 'V')],
+            ['From the supply', format(fromSupply, 'A')], ['From C1', format(fromCap, 'A')]],
+          status: !busy ? `U1 is idle and draws no current, so there is no voltage drop across RWIRE and VDD equals VIN.${fitted ? ' C1 is charged and ready.' : ''} Switch to Burst to see the load step.`
+            : fitted ? `At the end of the ${format(time, 's')} burst, C1 still delivers most of the current. Little has to come through RWIRE, so VDD only dips to ${format(vdd, 'V')} and U1 keeps working. C1 recharges after the burst.`
+            : `All ${format(burst, 'A')} must come through RWIRE. It drops ${format(burst, 'A')} × ${format(r, 'Ω')} = ${format(burst * r, 'V')}, so VDD falls to ${format(vdd, 'V')}. That is below the ${minimum.toFixed(1)} V this IC needs, and it may reset.`,
+          graph: plot({
+            label: `VDD during one burst. It dips to ${format(supplyAtPin(time, true), 'V')} with C1 and to ${format(supplyAtPin(time, false), 'V')} without it.`,
+            traces: [
+              { at: () => level(minimum), color: 'suspect', dashed: true },
+              { at: trace(!fitted), color: 'muted' },
+              { at: trace(fitted), color: 'signal' }
+            ],
+            dot: busy ? [(start + time) / span, level(vdd)] : [start / span / 2, level(vin)],
+            texts: [[310, 14, `VDD ${fitted ? 'with' : 'without'} C1`, 'signal', 'end'],
+              [310, 72, `${minimum.toFixed(1)} V: lowest VDD this IC accepts`, 'suspect', 'end'],
+              [310, 112, `Grey: VDD ${fitted ? 'without' : 'with'} C1`, 'muted', 'end'],
+              [310, 148, `Time: ${format(span, 's')} across`, 'muted', 'end'], [40, 148, `${format(time, 's')} burst`, 'muted']]
+          })
+        };
+      },
+      notes: {
+        'Function': ['Keeps the voltage at the chip\'s supply pin steady during fast current bursts.',
+          'Works best very close to the pin, because the wiring in between is what causes the dip.'],
+        'Where it\'s found': ['Next to nearly every IC, from <code>VCC</code> or <code>VDD</code> to <code>GND</code>. 100 nF is a common value.',
+          'Often beside a larger capacitor that covers longer bursts.'],
+        'Failure modes': ['Missing or open: random resets or errors under load, while a multimeter still shows a normal average voltage.',
+          'Shorted: the supply is connected to <code>GND</code>. It reads near 0 V, and something may get hot.']
+      },
+      simplified: 'RWIRE is not a part on the board. It stands for the resistance of the supply and its wiring, and 2 Ω is exaggerated to make the dip easy to see. Real wiring also resists sudden changes in current (inductance), which is left out here. C1 is ideal, and U1 draws nothing when idle.'
+    },
+    {
+      id: 'filter', name: 'RC low-pass filter',
+      intro: 'Lets slow signals through and shrinks fast ones. Frequency, in hertz (Hz), is how many times per second the signal repeats.',
+      controls: [
+        slider('step', 'Signal frequency', { min: 0, max: 400, value: 200, show: step => format(frequency(step), 'Hz') })
+      ],
+      circuit: () => ['lowPass', {}],
+      update({ step }) {
+        const { vin, r, c } = FILTER;
+        const cutoff = 1 / (2 * Math.PI * r * c);
+        const f = frequency(step), ratio = f / cutoff;
+        const gain = 1 / Math.hypot(1, ratio);
+        const vout = vin * gain;
+        const current = vin / r * ratio * gain;
+        const wave = (amplitude, lag) => x => 0.5 + 0.5 * amplitude * Math.sin(4 * Math.PI * x - lag);
+        return {
+          values: { VIN: format(vin, 'V'), R1: format(r, 'Ω'), C1: format(c, 'F'), VOUT: format(vout, 'V') },
+          ac: ['vin', 'R1', 'middle', 'C1', 'GND'],
+          readout: [['Cutoff fc', format(cutoff, 'Hz')], ['VOUT amplitude', format(vout, 'V')],
+            ['VOUT / VIN', `${Number((100 * gain).toPrecision(3))} %`], ['Current amplitude', format(current, 'A')]],
+          status: `fc = 1 / (2πRC) = 1 / (2π × ${format(r, 'Ω')} × ${format(c, 'F')}) = ${format(cutoff, 'Hz')}. ` +
+            (ratio < 0.5 ? 'The signal is well below fc: C1 has time to follow it, so most of it reaches VOUT.'
+              : ratio <= 2 ? 'The signal is near fc, where the output starts to shrink. Exactly at fc, VOUT is 70.7 % of VIN.'
+              : 'The signal is above fc: C1 has no time to charge before the signal turns around, so VOUT stays small.'),
+          graph: plot({
+            label: `Two cycles of the signal. VIN has an amplitude of ${format(vin, 'V')} and VOUT ${format(vout, 'V')}.`,
+            traces: [{ at: wave(1, 0), color: 'muted', dashed: true }, { at: wave(gain, Math.atan(ratio)), color: 'signal' }],
+            texts: [[10, 10, 'VIN (dashed)', 'muted'], [310, 10, 'VOUT', 'signal', 'end'],
+              [310, 148, `Two cycles: ${format(2 / f, 's')} across`, 'muted', 'end']]
+          })
+        };
+      },
+      notes: {
+        'Function': ['Passes frequencies below the cutoff <code>fc</code> and weakens those above it.',
+          'Amplitude is the height of the wave, from its middle to its peak.',
+          'A larger <code>R1</code> or <code>C1</code> gives a lower cutoff.'],
+        'Where it\'s found': ['Removing noise from sensor and audio signals.',
+          'Smoothing a fast on/off signal (PWM) into a steady voltage.',
+          'Delaying a reset signal at power-up.'],
+        'Failure modes': ['<code>C1</code> open: no filtering, so noise reaches <code>VOUT</code>.',
+          '<code>C1</code> shorted: <code>VOUT</code> is stuck at 0 V.',
+          '<code>R1</code> open: the signal never reaches <code>VOUT</code>.']
+      },
+      simplified: 'VIN is a pure sine wave from a perfect source, voltages are measured to GND, and nothing is connected to VOUT, so no current flows there. The dashes move back and forth because the current changes direction, but not at the real speed.'
+    },
+    {
+      id: 'mosfet', name: 'MOSFET switch',
+      intro: 'A MOSFET (Q1) is a switch controlled by voltage. It has three pins: gate (G), drain (D) and source (S). The gate voltage compared with the source, VGS, turns it on or off.',
+      controls: [
+        choice('type', 'Type of Q1', { n: 'N-channel, low side', p: 'P-channel, high side' }),
+        choice('en', 'Enable signal EN', { low: 'LOW: 0 V', high: `HIGH: ${format(MOSFET.en, 'V')}` })
+      ],
+      circuit: ({ type }) => [type === 'n' ? 'lowSide' : 'highSide', {}],
+      update({ type, en }) {
+        const { vin, en: logic, r, load } = MOSFET;
+        const n = type === 'n', on = en === 'high';
+        const enable = on ? logic : 0;
+        const gate = n ? enable : on ? 0 : vin;
+        const source = n ? 0 : vin;
+        const vgs = gate - source;
+        const current = format(on ? vin / load : 0, 'A');
+        return {
+          values: { VIN: format(vin, 'V'), EN: format(enable, 'V'), GATE: format(gate, 'V'), R1: format(r, 'Ω'), LOAD: format(load, 'Ω') },
+          forward: !on ? [] : n ? ['VIN', 'LOAD', 'Q1', 'GND', 'en', 'R1'] : ['VIN', 'source', 'Q1', 'LOAD', 'GND', 'pull-up', 'R1', 'Q2'],
+          readout: [['Gate voltage', format(gate, 'V')], ['Source voltage', format(source, 'V')],
+            ['VGS = gate − source', format(vgs, 'V')], ['Q1', on ? 'ON' : 'OFF'],
+            ['Load', on ? 'Powered' : 'Not powered'], ['Load current', current]],
+          status: n
+            ? (on ? `EN is wired to the gate, so the gate is at ${format(gate, 'V')}. The source is at 0 V, so VGS is ${format(vgs, 'V')}. That turns Q1 on and connects the bottom of the load to GND. A small ${format(logic / r, 'A')} also flows from EN through R1.`
+              : `EN is wired to the gate, so the gate is at 0 V, the same as the source. VGS is 0 V and Q1 is off. The top of the load is still at ${format(vin, 'V')}, but with no path to GND no current flows.`)
+            : (on ? `EN HIGH turns on Q2, which pulls the gate of Q1 down to 0 V. The source is at ${format(source, 'V')}, so VGS is ${format(vgs, 'V')}. The low gate turns Q1 on. A small ${format(vin / r, 'A')} also flows through R1 and Q2.`
+              : `EN LOW keeps Q2 off, so R1 pulls the gate of Q1 up to ${format(gate, 'V')}, the same as the source. VGS is 0 V, so Q1 is off and the load is cut off from VIN.`)
+        };
+      },
+      notes: {
+        'Function': ['N-channel: turns on when the gate is a few volts above the source. It fits between the load and <code>GND</code> (low side).',
+          'P-channel: turns on when the gate is a few volts below the source. It fits between <code>VIN</code> and the load (high side).',
+          'With <code>Q2</code>, the P-channel gate is the opposite of <code>EN</code>: <code>EN</code> HIGH makes the gate LOW, which turns <code>Q1</code> on. <code>Q2</code> is needed because a 5 V signal cannot lift the gate to 12 V to turn <code>Q1</code> off.'],
+        'Where it\'s found': ['N-channel: motors, LED strips, relays and fans.',
+          'P-channel: switching the power to part of a board, often from an <code>EN</code> signal.'],
+        'Failure modes': ['Drain and source shorted: the load is always on.',
+          'Damaged gate: <code>Q1</code> no longer responds to <code>EN</code>.',
+          '<code>R1</code> open: the gate can float. <code>Q1</code> may stay on, or turn half on and get hot.']
+      },
+      simplified: 'Q1 and Q2 are ideal: fully on with no voltage drop, or fully off. Real ones have a small resistance when on. Every MOSFET also contains a body diode between drain and source, which is not drawn. It does not conduct in these circuits. Q1 is assumed to turn fully on at a VGS of 5 V (N) or −12 V (P); real parts have their own limits.'
+    }
+  ];
+
+  // --- Page ---
+  const nav = document.getElementById('lesson-nav');
+  const list = document.getElementById('lessons');
+
+  nav.innerHTML = lessons.map(({ id, name }) =>
+    `<button type="button" data-lesson="${id}" class="rounded-lg border border-lab-line bg-lab-card px-3 py-2 text-sm text-lab-muted hover:text-lab-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-ink aria-pressed:border-lab-signal aria-pressed:font-semibold aria-pressed:text-lab-signal">${name}</button>`).join('');
+
+  list.innerHTML = lessons.map(({ id, name, intro, controls, notes, simplified }, i) => {
+    const next = lessons[(i + 1) % lessons.length];
+    return `<article id="lesson-${id}" aria-labelledby="lesson-${id}-title" class="mt-4">
+      <h3 id="lesson-${id}-title" tabindex="-1" class="text-xl font-semibold outline-none">${name}</h3>
+      <p class="mt-1 max-w-3xl text-lab-muted">${intro}</p>
+      <div class="mt-4 grid gap-4 md:grid-cols-2">
+        <div data-part="schematic" class="rounded-xl border border-lab-line bg-lab-card p-4 md:flex md:items-center"></div>
+        <div class="min-w-0 space-y-4 rounded-xl border border-lab-line bg-lab-card p-4">
+          <div data-part="controls" class="space-y-3">${controls.map(control => control.html).join('')}</div>
+          <dl data-part="readout" class="grid grid-cols-2 gap-2"></dl>
+          <div data-part="graph"></div>
+          <p data-part="status" aria-live="polite" class="text-sm"></p>
+        </div>
+      </div>
+      <div class="mt-4 grid gap-4 md:grid-cols-3">${Object.entries(notes).map(([heading, items]) => `
+        <section class="rounded-xl border border-lab-line bg-lab-card p-4">
+          <h4 class="font-semibold text-lab-signal">${heading}</h4>
+          <ul class="mt-2 list-disc space-y-1 pl-5 text-sm">${items.map(item => `<li>${item}</li>`).join('')}</ul>
+        </section>`).join('')}
+      </div>
+      <p class="mt-4 text-sm text-lab-muted"><strong class="text-lab-ink">Simplified:</strong> ${simplified}</p>
+      <button type="button" data-lesson="${next.id}" data-next class="mt-4 rounded-lg border border-lab-line bg-lab-card px-4 py-2 text-sm hover:text-lab-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal">${i + 1 < lessons.length ? 'Next' : 'Back to the first'}: ${next.name}</button>
+    </article>`;
+  }).join('');
+
+  lessons.forEach(lesson => {
+    const article = document.getElementById(`lesson-${lesson.id}`);
+    const part = name => article.querySelector(`[data-part="${name}"]`);
+    // Radio buttons are grouped by name across the page, so each lesson gets its own prefix.
+    const inputs = [...part('controls').querySelectorAll('input')];
+    inputs.forEach(input => { input.dataset.name = input.name; input.name = `${lesson.id}-${input.name}`; });
+    const show = Object.assign({}, ...lesson.controls.map(control => control.show));
+    let drawn;
+
+    function render() {
+      const state = {};
+      inputs.forEach(input => {
+        const { name } = input.dataset;
+        if (input.type === 'range') {
+          state[name] = input.valueAsNumber;
+          const text = show[name](state[name]);
+          article.querySelector(`[data-output="${name}"]`).textContent = text;
+          input.setAttribute('aria-valuetext', text);
+        } else if (input.checked) state[name] = input.value;
+      });
+
+      const schematic = part('schematic');
+      const [circuit, options] = lesson.circuit(state);
+      const drawing = circuit + JSON.stringify(options);
+      if (drawing !== drawn) schematic.innerHTML = circuits[circuit](options);
+      drawn = drawing;
+
+      const result = lesson.update(state);
+      Object.entries(result.values).forEach(([ref, value]) => setValue(schematic, ref, value));
+      setFlow(schematic, '[data-flow]', null);
+      ['forward', 'reverse', 'ac'].forEach(direction => (result[direction] ?? []).forEach(name =>
+        setFlow(schematic, `[data-ref="${name}"], [data-wire="${name}"]`, direction)));
+      part('readout').innerHTML = result.readout.map(([label, value]) =>
+        `<div class="rounded-lg bg-lab-bg px-3 py-2"><dt class="text-xs text-lab-muted">${label}</dt><dd class="font-semibold">${value}</dd></div>`).join('');
+      part('graph').innerHTML = result.graph ?? '';
+      part('status').textContent = result.status;
+    }
+
+    part('controls').addEventListener('input', render);
+    render();
+  });
+
+  function selectLesson(id) {
+    lessons.forEach(lesson => { document.getElementById(`lesson-${lesson.id}`).hidden = lesson.id !== id; });
+    nav.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', button.dataset.lesson === id));
+  }
+  nav.addEventListener('click', event => {
+    const button = event.target.closest('[data-lesson]');
+    if (button) selectLesson(button.dataset.lesson);
+  });
+  // The "Next" button is at the bottom of a lesson, so it also moves to the top of the next one.
+  list.addEventListener('click', event => {
+    const button = event.target.closest('[data-next]');
+    if (!button) return;
+    selectLesson(button.dataset.lesson);
+    nav.scrollIntoView();
+    document.getElementById(`lesson-${button.dataset.lesson}-title`).focus({ preventScroll: true });
+  });
+  selectLesson(lessons[0].id);
 }
 </script>
 <!-- ===== END TAB 1 ===== -->
