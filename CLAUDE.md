@@ -1,0 +1,36 @@
+# Schematic Troubleshooting Lab: rules for Claude
+
+[BRIEF.md](BRIEF.md) describes what this project is, for whom, and what is in and out of scope. Read it before you plan a change, and update it in the same change when a decision in it changes.
+
+## Stack
+
+- One `index.html` with HTML, CSS and JavaScript, no build step
+- Tailwind loaded from its CDN. An internet connection is required, and this is the only external asset
+- Responsive layout
+- Dark lab theme: `#0f172a` background, `#1e293b` cards, cyan/green signal accents, red/amber fault highlights
+
+## How to run and check
+
+- Run: open `index.html` in a modern browser with an internet connection. There is nothing to install or build.
+- Deploy: publish the repository with GitHub Pages, with `index.html` at the root of the published branch.
+- There are no automated tests. Checks before finishing a change:
+  - No errors in the browser console (the Tailwind CDN's production warning is expected)
+  - All three tabs work at phone width (about 375 px) and at desktop width
+  - Every slider, button and toggle updates its schematic and values correctly
+  - Both resistor styles display correctly in every schematic
+  - Every puzzle's correct answer, explanation and highlighted component agree and are electrically sound
+  - Each puzzle accepts one answer, and using the hint halves its point
+  - A reload restores the resistor style and the quiz in progress, without allowing a second try or removing a used hint
+  - Restart and Shuffle reset the score and progress correctly
+
+## Conventions
+
+- Keep each change small and focused, and leave the project working after it.
+- Match the style of the code around you; prefer the simplest code that works.
+- Add or update tests with the code they test.
+- Don't build what BRIEF.md puts out of scope, and don't settle its open questions on your own: ask.
+- Keep the README's setup steps true when you change how to run the project.
+
+## Before you finish
+
+Run the checks under "How to run and check" and fix what they report. Say in your summary which ones you ran.
