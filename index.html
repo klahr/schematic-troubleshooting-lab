@@ -36,6 +36,26 @@
   :root[data-resistor="us"] .resistor-iec,
   :root:not([data-resistor="us"]) .resistor-us { display: none; }
 
+  /* View: every component contains its symbol and its rendered part, and <html data-view> picks one.
+     data-view on a drawing itself overrides that. */
+  :root:not([data-view="component"]) .schematic:not([data-view="component"]) .as-part,
+  .schematic[data-view="schematic"] .as-part,
+  :root[data-view="component"] .schematic:not([data-view="schematic"]) .as-symbol,
+  .schematic[data-view="component"] .as-symbol,
+  :root:not([data-view="component"]) .component-view-only { display: none; }
+
+  /* Rendered parts: a flat colour with the #part-shade gradient on top. */
+  .schematic .shade { fill: url(#part-shade); }
+  .schematic .body-resistor { fill: #d6b88a; }
+  .schematic .body-capacitor { fill: #c2701c; }
+  .schematic .body-plastic { fill: #1c1f26; stroke: #64748b; }
+  .schematic .body-load { fill: #3f4a5a; stroke: #64748b; }
+  .schematic .body-button { fill: #b8bec8; }
+  .schematic .body-cap { fill: #475569; stroke: #0f172a; }
+  .schematic .body-wire { fill: #4f46e5; }
+  .schematic .metal { fill: #cbd5e1; }
+  .schematic .print { fill: #e2e8f0; font-weight: 600; font-size: 9px; }
+
   /* Switch position: data-closed="true" or "false" on the component. */
   .schematic [data-closed="true"] .blade-open,
   .schematic [data-closed="false"] .blade-closed { display: none; }
@@ -132,6 +152,8 @@
   //     sym.resistor({ ref: 'R1', value: '10 kΩ', x: 40, y: 80 }),
   //   ] });
   //
+  // Each symbol also contains a rendered part with the same terminals, which the View switch shows
+  // instead. Supplies, grounds and net labels are not parts, so they look the same in both views.
   // The resistor switch needs no registration or redraw: sym.resistor() contains both styles and
   // CSS shows the chosen one. Keep width at about 320 so that labels stay readable on a phone.
   //
@@ -154,6 +176,27 @@
     const component = (ref, x, y, content, attrs = '') =>
       `<g class="component" data-ref="${esc(ref)}" transform="translate(${x} ${y})"${attrs}>${content}</g>`;
 
+    // The two looks of a component: see "View" in the theme.
+    const views = (symbol, part) => `<g class="as-symbol">${symbol}</g><g class="as-part">${part}</g>`;
+    const body = (name, d) => `<path class="body-${name}" d="${d}"/><path class="shade" d="${d}"/>`;
+    const box = (x, y, w, h) => `M${x} ${y}h${w}v${h}h${-w}Z`;
+
+    // The colour bands of a resistor marked with a value such as '4.7 kΩ': two digits, multiplier and
+    // 5 % (gold), or three digits, multiplier and 1 % (brown) when two are not enough.
+    const BANDS = ['#111111', '#7a3b10', '#d42020', '#f0801a', '#f5e11c', '#1e8f3a', '#2456d6', '#8a35c0', '#7d7d7d', '#ffffff'];
+    const RESISTOR = 'M20 -5Q20 -9 24 -9H29Q32 -7 35 -7H45Q48 -7 51 -9H56Q60 -9 60 -5V5Q60 9 56 9H51Q48 7 45 7H35Q32 7 29 9H24Q20 9 20 5Z';
+    const GOLD = '#96690a', SILVER = '#a9adb5';
+    function bands(value) {
+      const [, number, prefix] = /^([\d.]+) ([kM]?)Ω/.exec(value) ?? [];
+      if (!Number(number)) return '';
+      const [mantissa, exponent] = (number * { '': 1, k: 1e3, M: 1e6 }[prefix]).toExponential(2).split('e');
+      const digits = mantissa.replace('.', '').replace(/0$/, '');
+      const power = exponent - digits.length + 1;
+      const colors = [...[...digits].map(digit => BANDS[digit]), { '-1': GOLD, '-2': SILVER }[power] ?? BANDS[power]];
+      return [...colors.map((color, i) => [24 + 5.5 * i, color]), [52, digits.length === 2 ? GOLD : BANDS[1]]]
+        .map(([x, color]) => `<rect x="${x}" y="-7" width="3.5" height="14" fill="${color}"/>`).join('');
+    }
+
     // Drawn left to right and rotated when vertical; the labels are never rotated.
     function twoTerminal({ ref, value, x, y, dir = 'down', labelSide = 'right' }, art, attrs) {
       const left = labelSide === 'left';
@@ -168,24 +211,33 @@
     // Both types share one drawing: the source, tied to the body, is at the bottom (N) or top (P).
     function mosfet({ ref, value, x, y }, isP) {
       const s = isP ? -1 : 1;
-      return component(ref, x, y,
-        halo(18, -44, 50, 88) +
+      const symbol =
         line('M0 0H28M28 -16V16') +                              // gate
         line('M36 -21V-10M36 -5V5M36 10V21') +                   // channel
         conductor('M60 -40V-15H36') + conductor('M36 15H60V40') +
         line(`M36 0H60V${15 * s}`) +                             // body tied to source
         `<path class="solid" d="${isP ? 'M54 0L44 -5V5Z' : 'M38 0L48 -5V5Z'}"/>` +
         text('pin', 6, -6, 'G') +
-        text('pin', 54, -31 * s + 4, 'D', 'end') + text('pin', 54, 31 * s + 4, 'S', 'end') +
+        text('pin', 54, -31 * s + 4, 'D', 'end') + text('pin', 54, 31 * s + 4, 'S', 'end');
+      // A TO-92 case lying on its side, flat face up. Both pin orders exist: D-G-S and S-G-D.
+      const part =
+        line('M0 0H36') + conductor('M60 -40V-28H24V-11H36') + conductor('M36 11H24V28H60V40') +
+        body('plastic', 'M36 -18H64Q69 -18 69 -13V13Q69 18 64 18H36Z') +
+        text('print', 39, -8, isP ? 'S' : 'D') + text('print', 39, 3, 'G') + text('print', 39, 14, isP ? 'D' : 'S') +
+        text('print', 66, 3, isP ? 'P' : 'N', 'end');
+      return component(ref, x, y,
+        halo(18, -44, 50, 88) + views(symbol, part) +
         text('ref', 75, value ? -4 : 5, ref) + text('value', 75, 13, value));
     }
 
     return {
       esc,
+      bands,
 
       // label describes the whole drawing to screen readers; body is an array of symbols.
-      schematic: ({ label, width, height, body }) =>
-        `<svg class="schematic" role="img" aria-label="${esc(label)}" viewBox="0 0 ${width} ${height}"` +
+      // view: 'schematic' or 'component' to always use that one, whatever the View switch says.
+      schematic: ({ label, width, height, body, view }) =>
+        `<svg class="schematic"${view ? ` data-view="${view}"` : ''} role="img" aria-label="${esc(label)}" viewBox="0 0 ${width} ${height}"` +
         ` style="max-width:${width * 1.4}px">${body.join('')}</svg>`,
 
       // points: [[x, y], ...]. The optional id becomes data-wire, for setFlow.
@@ -195,22 +247,32 @@
       junction: (x, y) => `<circle class="solid" cx="${x}" cy="${y}" r="4"/>`,
 
       // Two-terminal parts take { ref, value, x, y, dir: 'down' | 'right', labelSide: 'right' | 'left' }.
-      resistor: part => twoTerminal(part,
+      // wiring: true is a resistance that stands for a wire, so it is rendered as one.
+      resistor: part => twoTerminal(part, views(
         conductor('M0 0H20') + conductor('M60 0H80') +
         '<rect class="line resistor-iec" x="20" y="-8" width="40" height="16"/>' +
-        '<path class="line resistor-us" d="M20 0L23.3 -8L30 8L36.7 -8L43.3 8L50 -8L56.7 8L60 0"/>'),
+        '<path class="line resistor-us" d="M20 0L23.3 -8L30 8L36.7 -8L43.3 8L50 -8L56.7 8L60 0"/>',
+        part.wiring ? conductor('M0 0H80') + body('wire', 'M12 -4H68V4H12Z')
+          : conductor('M0 0H20') + conductor('M60 0H80') +
+            `<path class="body-resistor" d="${RESISTOR}"/><g class="bands">${bands(part.value)}</g><path class="shade" d="${RESISTOR}"/>`)),
 
       // removed: true draws it faintly, as a part that is not fitted.
-      capacitor: part => twoTerminal(part,
+      capacitor: part => twoTerminal(part, views(
         conductor('M0 0H36') + conductor('M44 0H80') + line('M36 -14V14M44 -14V14'),
+        conductor('M0 0H26') + conductor('M54 0H80') + body('capacitor', 'M24 0A16 16 0 0 1 56 0A16 16 0 0 1 24 0Z')),
         part.removed ? ' data-removed' : ''),
 
       // To operate a drawn switch, set data-closed on its [data-ref] element.
-      switch: part => twoTerminal(part,
+      // Rendered, it is a push button: the cap is grey when open, and green when closed (pressed).
+      switch: part => twoTerminal(part, views(
         conductor('M0 0H22') + conductor('M58 0H80') +
         `<g class="blade-open">${line('M22 0L54 -16')}</g>` +
         `<g class="blade-closed">${conductor('M22 0H58')}</g>` +
         '<circle class="contact" cx="22" cy="0" r="3.5"/><circle class="contact" cx="58" cy="0" r="3.5"/>',
+        conductor('M0 0H22') + conductor('M58 0H80') + body('button', box(22, -18, 36, 36)) +
+        [[26, -14], [54, -14], [26, 14], [54, 14]].map(([x, y]) => `<circle class="body-cap" cx="${x}" cy="${y}" r="1.5"/>`).join('') +
+        `<g class="blade-open">${body('cap', 'M28 0A12 12 0 0 1 52 0A12 12 0 0 1 28 0Z')}</g>` +
+        '<g class="blade-closed"><circle class="body-cap" cx="40" cy="0" r="12"/><circle cx="40" cy="0" r="8" fill="var(--lab-live)"/></g>'),
         ` data-closed="${Boolean(part.closed)}"`),
 
       nmos: part => mosfet(part, false),
@@ -234,10 +296,17 @@
       },
 
       // IC or load. pins: [{ name, side: 'left' | 'right' | 'top' | 'bottom', at }], where at is the
-      // distance along that side from the box's top-left corner.
-      block: ({ ref, value, x, y, width = 80, height = 80, pins = [] }) => component(ref, x, y,
+      // distance along that side from the box's top-left corner. Rendered, it is a chip, or a plain enclosure with
+      // isLoad: true.
+      block: ({ ref, value, x, y, width = 80, height = 80, pins = [], isLoad = false }) => component(ref, x, y,
         halo(-6, -6, width + 12, height + 12) +
-        `<rect class="line" x="0" y="0" width="${width}" height="${height}" rx="3"/>` +
+        views(`<rect class="line" x="0" y="0" width="${width}" height="${height}" rx="3"/>`,
+          pins.map(({ side, at }) => `<path class="metal" d="${{
+            left: box(-8, at - 4, 8, 8), right: box(width, at - 4, 8, 8), top: box(at - 4, -8, 8, 8), bottom: box(at - 4, height, 8, 8)
+          }[side]}"/>`).join('') +
+          body(isLoad ? 'load' : 'plastic', box(0, 0, width, height)) +
+          (isLoad ? [[7, 7], [width - 7, 7], [7, height - 7], [width - 7, height - 7]].map(([x, y]) => `<circle class="metal" cx="${x}" cy="${y}" r="2.5"/>`).join('')
+            : '<circle class="metal" cx="9" cy="9" r="2.5"/>')) +
         pins.map(({ name, side, at }) => ({
           left: () => conductor(`M-20 ${at}H0`) + text('pin', 5, at + 4, name),
           right: () => conductor(`M${width} ${at}H${width + 20}`) + text('pin', width - 5, at + 4, name, 'end'),
@@ -267,6 +336,7 @@
   // Changes a component's value text: setValue(panel, 'R1', '22 kΩ'). It must have been drawn with a value.
   function setValue(root, ref, value) {
     root.querySelectorAll(`[data-ref="${CSS.escape(ref)}"] .value`).forEach(el => { el.textContent = value; });
+    root.querySelectorAll(`[data-ref="${CSS.escape(ref)}"] .bands`).forEach(el => { el.innerHTML = sym.bands(value); });
   }
 
   // Three significant digits and a unit prefix: format(0.00033, 'A') is '330 µA'.
@@ -337,7 +407,7 @@
       sym.schematic({ label, width: 330, height: 290, body: [
         sym.supply({ ref: 'VIN', value: VIN, x: 40, y: 80 }),
         sym.wire([[40, 80], [60, 80]], 'vin'),
-        sym.resistor({ ref: 'RWIRE', value: RWIRE, x: 60, y: 80, dir: 'right' }),
+        sym.resistor({ ref: 'RWIRE', value: RWIRE, wiring: true, x: 60, y: 80, dir: 'right' }),
         sym.wire([[140, 80], [165, 80]], 'supply'),
         sym.wire([[165, 80], [265, 80], [265, 110]], 'load'),
         sym.wire([[165, 80], [165, 110]], 'cap'),
@@ -371,7 +441,7 @@
       label = 'N-channel low-side switch: VIN feeds LOAD, then the drain of Q1. The source of Q1 is at GND. EN drives the gate, and R1 connects the gate to GND.' } = {}) =>
       sym.schematic({ label, width: 340, height: 315, body: [
         sym.supply({ ref: 'VIN', value: VIN, x: 220, y: 50 }),
-        sym.block({ ref: 'LOAD', value: LOAD, x: 180, y: 70, height: 50,
+        sym.block({ ref: 'LOAD', value: LOAD, isLoad: true, x: 180, y: 70, height: 50,
           pins: [{ side: 'top', at: 40 }, { side: 'bottom', at: 40 }] }),
         sym.nmos({ ref: 'Q1', value: Q1, x: 160, y: 180 }),
         sym.ground({ x: 220, y: 220 }),
@@ -399,7 +469,7 @@
         sym.junction(120, 130), sym.junction(140, 130),
         sym.netLabel({ ref: 'GATE', value: GATE, x: 140, y: 100 }),
         sym.pmos({ ref: 'Q1', value: Q1, x: 195, y: 130 }),
-        sym.block({ ref: 'LOAD', value: LOAD, x: 215, y: 190, height: 50,
+        sym.block({ ref: 'LOAD', value: LOAD, isLoad: true, x: 215, y: 190, height: 50,
           pins: [{ side: 'top', at: 40 }, { side: 'bottom', at: 40 }] }),
         sym.ground({ x: 255, y: 260 }),
         sym.netLabel({ ref: 'EN', value: EN, x: 46, y: 170, labelSide: 'left' }),
@@ -413,24 +483,47 @@
 
 <body class="min-h-screen antialiased">
 
-<!-- ===== HEADER: name, resistor switch, tabs ===== -->
+<!-- The light on every rendered part. Not display: none, which would disable the gradient. -->
+<svg aria-hidden="true" width="0" height="0" style="position:absolute">
+  <linearGradient id="part-shade" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#fff" stop-opacity=".1"/><stop offset=".25" stop-color="#fff" stop-opacity=".35"/>
+    <stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".45"/>
+  </linearGradient>
+</svg>
+
+<!-- ===== HEADER: name, view and resistor switches, tabs ===== -->
 <header class="border-b border-lab-line bg-lab-card">
   <div class="mx-auto max-w-5xl px-4 pt-4">
     <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
       <h1 class="text-xl font-bold sm:text-2xl">Schematic Troubleshooting <span class="text-lab-signal">Lab</span></h1>
-      <fieldset id="resistor-switch" class="flex items-center text-sm">
-        <legend class="float-left mr-3 text-lab-muted">Resistor symbol</legend>
-        <div class="flex rounded-lg border border-lab-line bg-lab-bg p-1">
-          <label class="relative cursor-pointer">
-            <input type="radio" name="resistor-style" value="iec" checked autocomplete="off" class="peer sr-only">
-            <span class="block rounded-md px-3 py-1.5 text-lab-muted peer-checked:bg-lab-signal peer-checked:font-semibold peer-checked:text-lab-bg peer-focus-visible:ring-2 peer-focus-visible:ring-lab-ink">IEC box</span>
-          </label>
-          <label class="relative cursor-pointer">
-            <input type="radio" name="resistor-style" value="us" autocomplete="off" class="peer sr-only">
-            <span class="block rounded-md px-3 py-1.5 text-lab-muted peer-checked:bg-lab-signal peer-checked:font-semibold peer-checked:text-lab-bg peer-focus-visible:ring-2 peer-focus-visible:ring-lab-ink">US zigzag</span>
-          </label>
-        </div>
-      </fieldset>
+      <div class="flex flex-wrap gap-x-6 gap-y-3">
+        <fieldset id="view-switch" class="flex items-center text-sm">
+          <legend class="float-left mr-3 text-lab-muted">View</legend>
+          <div class="flex rounded-lg border border-lab-line bg-lab-bg p-1">
+            <label class="relative cursor-pointer">
+              <input type="radio" name="view" value="schematic" checked autocomplete="off" class="peer sr-only">
+              <span class="block rounded-md px-3 py-1.5 text-lab-muted peer-checked:bg-lab-signal peer-checked:font-semibold peer-checked:text-lab-bg peer-focus-visible:ring-2 peer-focus-visible:ring-lab-ink">Schematic</span>
+            </label>
+            <label class="relative cursor-pointer">
+              <input type="radio" name="view" value="component" autocomplete="off" class="peer sr-only">
+              <span class="block rounded-md px-3 py-1.5 text-lab-muted peer-checked:bg-lab-signal peer-checked:font-semibold peer-checked:text-lab-bg peer-focus-visible:ring-2 peer-focus-visible:ring-lab-ink">Components</span>
+            </label>
+          </div>
+        </fieldset>
+        <fieldset id="resistor-switch" class="flex items-center text-sm">
+          <legend class="float-left mr-3 text-lab-muted">Resistor symbol</legend>
+          <div class="flex rounded-lg border border-lab-line bg-lab-bg p-1">
+            <label class="relative cursor-pointer">
+              <input type="radio" name="resistor-style" value="iec" checked autocomplete="off" class="peer sr-only">
+              <span class="block rounded-md px-3 py-1.5 text-lab-muted peer-checked:bg-lab-signal peer-checked:font-semibold peer-checked:text-lab-bg peer-focus-visible:ring-2 peer-focus-visible:ring-lab-ink">IEC box</span>
+            </label>
+            <label class="relative cursor-pointer">
+              <input type="radio" name="resistor-style" value="us" autocomplete="off" class="peer sr-only">
+              <span class="block rounded-md px-3 py-1.5 text-lab-muted peer-checked:bg-lab-signal peer-checked:font-semibold peer-checked:text-lab-bg peer-focus-visible:ring-2 peer-focus-visible:ring-lab-ink">US zigzag</span>
+            </label>
+          </div>
+        </fieldset>
+      </div>
     </div>
 
     <div id="tabs" role="tablist" aria-label="Sections" class="mt-4 grid grid-cols-2 sm:flex sm:gap-2">
@@ -828,6 +921,7 @@
     </div>
   </div>
   <p class="mt-1 text-lab-muted">Each circuit has one fault. Find the one that fits every measurement. You get one try per puzzle: 1 point, or half a point if you use the hint.</p>
+  <p class="component-view-only mt-1 text-sm text-lab-muted">The parts are drawn as designed: colour bands show the value a resistor should have, not a fault or a wrong part.</p>
   <p class="mt-1 text-sm text-lab-muted"><strong class="text-lab-ink">Open</strong> means broken, so no current gets through. <strong class="text-lab-ink">Shorted</strong> means connected straight through, close to 0 Ω.</p>
   <div class="mt-4 flex justify-between gap-3 text-sm" aria-live="polite">
     <span id="quiz-position"></span><span id="quiz-score" class="font-semibold text-lab-signal"></span>
@@ -1262,6 +1356,7 @@
   // draw(part) returns the symbol at (0,0). terminals: [name, x, y, dx, dy], where dx, dy is the
   // direction a wire leaves in. box: [x, y, width, height] is the area to grab. Both follow from sym.
   // prefix numbers the refs (R1, R2 ...); a fixed ref is used for nets that are the same everywhere.
+  // labelOnly: not a part you can hold, so there is no rendered part to show.
   // The rest is the text of the details page. The type's key is saved and used in links: keep it.
   const twoTerminal = {
     rotates: true,
@@ -1324,7 +1419,7 @@
       }
     },
     supply: {
-      name: 'Supply', ref: 'VCC', value: '5 V', draw: sym.supply,
+      name: 'Supply', labelOnly: true, ref: 'VCC', value: '5 V', draw: sym.supply,
       terminals: () => [['terminal', 0, 0, 0, 1]], box: () => [-22, -52, 44, 42],
       intro: 'Marks a connection to a positive supply rail. Every symbol with the same name is the same net.',
       details: {
@@ -1335,7 +1430,7 @@
       }
     },
     ground: {
-      name: 'Ground', ref: 'GND', draw: sym.ground,
+      name: 'Ground', labelOnly: true, ref: 'GND', draw: sym.ground,
       terminals: () => [['terminal', 0, 0, 0, -1]], box: () => [-20, 8, 40, 38],
       intro: 'The 0 V reference that other voltages are measured against, and the return path for current.',
       details: {
@@ -1346,7 +1441,7 @@
       }
     },
     net: {
-      name: 'Net label', prefix: 'NET', draw: sym.netLabel,
+      name: 'Net label', labelOnly: true, prefix: 'NET', draw: sym.netLabel,
       terminals: () => [['terminal', 0, 0, -1, 0]], box: () => [10, -14, 52, 28],
       intro: 'Gives a connection a name, so that it can continue elsewhere without a long wire.',
       details: {
@@ -1739,16 +1834,23 @@
     element('editor').hidden = open;
     element('details').hidden = !open;
     if (!open) return false;
-    const { name, intro, details, terminals } = types[type];
+    const { name, intro, details, terminals, labelOnly } = types[type];
     const part = sample(type);
     const ends = terminals(part).map(end => end[0]);
+    // Both views side by side, whatever the View switch says.
+    const views = [['schematic', 'Symbol'], ...(labelOnly ? [] : [['component', 'Component']])];
+    const drawing = `<g transform="translate(${{ nmos: '60 80', pmos: '60 80', chip: '40 40', supply: '100 100', ground: '100 60', net: '80 80' }[type] ?? '100 40'})">${symbol(part)}</g>`;
     element('details').innerHTML = `
       <a href="#sandbox" class="text-sm text-lab-signal underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal">← Back to the sandbox</a>
       <h2 id="sandbox-details-title" tabindex="-1" class="mt-3 text-xl font-semibold outline-none">${name}</h2>
       <p class="mt-1 max-w-3xl text-lab-muted">${intro}</p>
       <div class="mt-4 rounded-xl border border-lab-line bg-lab-card p-4">
-        ${sym.schematic({ label: `Symbol: ${name}`, width: 200, height: 160, body: [`<g transform="translate(${{ nmos: '60 80', pmos: '60 80', chip: '40 40', supply: '100 100', ground: '100 60', net: '80 80' }[type] ?? '100 40'})">${symbol(part)}</g>`] })}
+<div class="flex flex-wrap justify-center gap-4">${views.map(([view, caption]) => `
+          <figure class="min-w-0 flex-1 basis-56"><figcaption class="text-center text-sm font-semibold">${caption}</figcaption>
+            ${sym.schematic({ label: `${caption}: ${name}`, view, width: 200, height: 160, body: [drawing] })}</figure>`).join('')}
+        </div>
         <p class="mt-2 text-center text-sm text-lab-muted">${ends.length > 1 ? `Terminals: ${ends.join(', ')}` : 'One terminal'}</p>
+        ${labelOnly ? '' : '<p class="mt-1 text-center text-xs text-lab-muted">The component is one common example. Real parts come in many shapes and pin orders: check the datasheet.</p>'}
       </div>
       <div class="mt-4 grid gap-4 md:grid-cols-2">${Object.entries(details).map(([heading, items]) => `
         <section class="rounded-xl border border-lab-line bg-lab-card p-4">
@@ -1772,7 +1874,7 @@
 
 </main>
 
-<!-- ===== APP SHELL: tabs and resistor switch ===== -->
+<!-- ===== APP SHELL: tabs, view and resistor switches ===== -->
 <script>
 {
   const tabs = [...document.querySelectorAll('#tabs [role="tab"]')];
@@ -1815,15 +1917,20 @@
     });
   });
 
-  // CSS does the rest: see "Resistor style" in the theme.
-  const resistorSwitch = document.getElementById('resistor-switch');
-  const savedStyle = store.get('resistor-style', 'iec', style => style === 'iec' || style === 'us');
-  document.documentElement.dataset.resistor = savedStyle;
-  resistorSwitch.querySelector(`[value="${savedStyle}"]`).checked = true;
-  resistorSwitch.addEventListener('change', event => {
-    document.documentElement.dataset.resistor = event.target.value;
-    store.set('resistor-style', event.target.value);
-  });
+  // CSS does the rest: see "Resistor style" and "View" in the theme.
+  // name is the data attribute on <html>, and key where the choice is saved.
+  function connectSwitch(id, name, key, options) {
+    const element = document.getElementById(id);
+    const saved = store.get(key, options[0], value => options.includes(value));
+    document.documentElement.dataset[name] = saved;
+    element.querySelector(`[value="${saved}"]`).checked = true;
+    element.addEventListener('change', event => {
+      document.documentElement.dataset[name] = event.target.value;
+      store.set(key, event.target.value);
+    });
+  }
+  connectSwitch('view-switch', 'view', 'view', ['schematic', 'component']);
+  connectSwitch('resistor-switch', 'resistor', 'resistor-style', ['iec', 'us']);
 }
 </script>
 </body>

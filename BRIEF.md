@@ -7,6 +7,8 @@ The main learner is a beginner who knows voltage, current, resistance and Ohm's 
 ## Core features
 Four tabs. All schematics are crisp, labeled inline SVGs with standard symbols (`R1`, `C1`, `Q1`, `VIN`, `VOUT`, `GND`). An in-app switch changes the resistor symbol between IEC box (default) and US zigzag, and applies to every schematic.
 
+A second switch, **View**, changes every drawing between the schematic (default) and a component view, where the same circuit shows rendered parts: resistors with the colour bands of their value, capacitors, push buttons, MOSFETs and chips. Wires, terminals, labels, flow and fault highlights stay the same. Supplies, grounds and net labels are not parts, so they keep their symbols.
+
 ### 1. Subcircuits (interactive lessons)
 1. Voltage divider
 2. Pull-up and pull-down resistors
@@ -30,11 +32,11 @@ A compact table of common net labels and pins (`EN`, `FB`, `VCC`/`VDD`, `GND`/`V
 - A list of component types: resistor, capacitor, switch, N-channel and P-channel MOSFET, supply, ground, net label and chip
 - Components are dragged from the list and dropped on a canvas, where they snap to a grid. They can be moved, rotated (two-terminal parts), wired terminal to terminal, and deleted
 - For drawing only: the circuit is not simulated
-- Each component type has a details page (`#component-<type>`): how to read its symbol, where it's used, how to test it and its failure modes
+- Each component type has a details page (`#component-<type>`): how to read its symbol, where it's used, how to test it and its failure modes. It shows the symbol and the rendered component side by side
 
 ## Data & storage
 - No backend. Content lives inside the file
-- The browser's `localStorage` keeps the resistor style, the quiz in progress (puzzle order, current puzzle, answers, hints used, score), and the sandbox drawing, so a reload resumes where the learner left off
+- The browser's `localStorage` keeps the resistor style, the view, the quiz in progress (puzzle order, current puzzle, answers, hints used, score), and the sandbox drawing, so a reload resumes where the learner left off
 - **Restart** and **Shuffle** replace the saved quiz with a fresh one
 - If saved data is missing, unreadable or storage is blocked, the app starts fresh and still works
 
@@ -61,9 +63,10 @@ Only user accounts and a backend.
   - All four tabs work at phone width (about 375 px) and at desktop width
   - Every slider, button and toggle updates its schematic and values correctly
   - Both resistor styles display correctly in every schematic
+  - Both views (schematic and components) display correctly in every drawing, and resistor colour bands match the value shown
   - Every puzzle's correct answer, explanation and highlighted component agree and are electrically sound
   - Each puzzle accepts one answer, and using the hint halves its point
-  - A reload restores the resistor style and the quiz in progress, without allowing a second try or removing a used hint
+  - A reload restores the resistor style, the view and the quiz in progress, without allowing a second try or removing a used hint
   - Restart and Shuffle reset the score and progress correctly
   - In the sandbox, every component can be dragged from the list, dropped, moved, wired and deleted, with mouse and touch, and a reload restores the drawing
   - Every component type's details page opens from the list, and the browser's Back button returns to the sandbox

@@ -18,9 +18,10 @@
   - All four tabs work at phone width (about 375 px) and at desktop width
   - Every slider, button and toggle updates its schematic and values correctly
   - Both resistor styles display correctly in every schematic
+  - Both views (schematic and components) display correctly in every drawing, and resistor colour bands match the value shown
   - Every puzzle's correct answer, explanation and highlighted component agree and are electrically sound
   - Each puzzle accepts one answer, and using the hint halves its point
-  - A reload restores the resistor style and the quiz in progress, without allowing a second try or removing a used hint
+  - A reload restores the resistor style, the view and the quiz in progress, without allowing a second try or removing a used hint
   - Restart and Shuffle reset the score and progress correctly
   - In the sandbox, every component can be dragged from the list, dropped, moved, wired and deleted, with mouse and touch, and a reload restores the drawing
   - Every component type's details page opens from the list, and the browser's Back button returns to the sandbox
