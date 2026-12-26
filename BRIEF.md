@@ -32,6 +32,7 @@ A compact table of common net labels and pins (`EN`, `FB`, `VCC`/`VDD`, `GND`/`V
 ### 4. Sandbox
 - A list of component types: resistor, capacitor, switch, N-channel and P-channel MOSFET, supply, ground, net label and chip
 - Components are dragged from the list and dropped on a canvas, where they snap to a grid. They can be moved, rotated (two-terminal parts), wired terminal to terminal, and deleted
+- The selected component can be configured: every component's name, the value of a resistor, capacitor or supply, the part number of a MOSFET or chip, and whether a switch is open or closed. Parts need unique names; supplies, grounds and net labels may share one, because the same name means the same net
 - For drawing only: the circuit is not simulated
 - Each component type has a details page (`#component-<type>`): how to read its symbol, where it's used, how to test it and its failure modes. It shows the symbol and the rendered component side by side
 
@@ -70,6 +71,7 @@ Only user accounts and a backend.
   - A reload restores the resistor style, the view and the quiz in progress, without allowing a second try or removing a used hint
   - Restart and Shuffle reset the score and progress correctly
   - In the sandbox, every component can be dragged from the list, dropped, moved, wired and deleted, with mouse and touch, and a reload restores the drawing
+  - In the sandbox, every setting of the selected component updates the drawing, an invalid one is explained and not saved, and a reload restores them
   - Every component type's details page opens from the list, and the browser's Back button returns to the sandbox
 
 ## Open questions

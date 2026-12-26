@@ -24,6 +24,7 @@
   - A reload restores the resistor style, the view and the quiz in progress, without allowing a second try or removing a used hint
   - Restart and Shuffle reset the score and progress correctly
   - In the sandbox, every component can be dragged from the list, dropped, moved, wired and deleted, with mouse and touch, and a reload restores the drawing
+  - In the sandbox, every setting of the selected component updates the drawing, an invalid one is explained and not saved, and a reload restores them
   - Every component type's details page opens from the list, and the browser's Back button returns to the sandbox
 
 ## Conventions

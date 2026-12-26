@@ -120,6 +120,10 @@
   .sandbox-action:hover { color: var(--lab-signal); }
   .sandbox-action:focus-visible { outline: 2px solid var(--lab-signal); }
   .sandbox-action:disabled { opacity: .4; color: inherit; }
+  .sandbox-field { display: block; height: 2.5rem; border: 1px solid var(--lab-line); border-radius: .5rem; background: var(--lab-card); padding: 0 .5rem; font-size: 1rem; }
+  .sandbox-field:focus-visible { outline: 2px solid var(--lab-signal); }
+  .sandbox-field[aria-invalid="true"] { border-color: var(--lab-fault); }
+  .sandbox-field:disabled { opacity: .4; }
 </style>
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
 <script>
@@ -1446,7 +1450,7 @@
 <section id="panel-sandbox" role="tabpanel" aria-labelledby="tab-sandbox" tabindex="0" hidden>
   <div id="sandbox-editor">
     <h2 class="text-lg font-semibold">Sandbox</h2>
-    <p class="mt-1 text-lab-muted">Drag a component from the list onto the canvas. Then drag from one terminal to another to connect them with a wire. This is for drawing only: the circuit is not simulated.</p>
+    <p class="mt-1 text-lab-muted">Drag a component from the list onto the canvas. Then drag from one terminal to another to connect them with a wire. Select a component to change its name, value or state. This is for drawing only: the circuit is not simulated.</p>
     <div class="mt-4 grid gap-4 md:grid-cols-[13rem_minmax(0,1fr)]">
       <ul id="sandbox-list" aria-label="Components" class="flex gap-2 overflow-x-auto pb-2 md:block md:space-y-2 md:overflow-visible md:pb-0"></ul>
       <div class="min-w-0">
@@ -1456,13 +1460,14 @@
           <button type="button" data-action="delete" class="sandbox-action">Delete</button>
           <button type="button" data-action="clear" class="sandbox-action ml-auto">Clear all</button>
         </div>
+        <div id="sandbox-settings" role="group" aria-label="Component settings" class="mt-2 flex gap-2 text-sm"></div>
         <p id="sandbox-status" aria-live="polite" class="mt-2 min-h-10 text-sm text-lab-muted"></p>
         <div id="sandbox-scroll" class="mt-2 overflow-x-auto rounded-xl border border-lab-line bg-lab-card">
           <svg id="sandbox-canvas" class="schematic" role="group" aria-label="Sandbox canvas" tabindex="-1">
             <g data-layer="wires"></g><g data-layer="parts"></g><g data-layer="dots"></g><path data-layer="preview" d=""/>
           </svg>
         </div>
-        <p class="mt-2 text-sm text-lab-muted">A hollow circle is a terminal with nothing connected. A dot joins wires; wires that cross without a dot are not connected. Keyboard: arrow keys move the selected component, <kbd>R</kbd> rotates it, <kbd>Delete</kbd> removes it, and <kbd>Enter</kbd> on two terminals connects them.</p>
+        <p class="mt-2 text-sm text-lab-muted">A hollow circle is a terminal with nothing connected. A dot joins wires; wires that cross without a dot are not connected. Keyboard: arrow keys move the selected component, <kbd>Enter</kbd> goes to its settings and <kbd>Escape</kbd> back, <kbd>R</kbd> rotates it, <kbd>Delete</kbd> removes it, and <kbd>Enter</kbd> on two terminals connects them.</p>
       </div>
     </div>
   </div>
@@ -1474,6 +1479,9 @@
   // draw(part) returns the symbol at (0,0). terminals: [name, x, y, dx, dy], where dx, dy is the
   // direction a wire leaves in. box: [x, y, width, height] is the area to grab. Both follow from sym.
   // prefix numbers the refs (R1, R2 ...); a fixed ref is used for nets that are the same everywhere.
+  // value is the one a new part starts with. What the learner can set, besides the name:
+  //   quantity: a number with a unit. units: [[unit, size]], and range is the limits in the first unit.
+  //   partNumber: a free text, shown as the value. closes: open or closed.
   // labelOnly: not a part you can hold, so there is no rendered part to show.
   // The rest is the text of the details page. The type's key is saved and used in links: keep it.
   const twoTerminal = {
@@ -1481,9 +1489,13 @@
     terminals: ({ dir }) => dir === 'right' ? [['left', 0, 0, -1, 0], ['right', 80, 0, 1, 0]] : [['top', 0, 0, 0, -1], ['bottom', 0, 80, 0, 1]],
     box: ({ dir }) => dir === 'right' ? [12, -20, 56, 40] : [-20, 12, 40, 56]
   };
+  const ruler = document.createElement('canvas').getContext('2d');
+  ruler.font = '600 14px ui-sans-serif, system-ui, sans-serif';   // as .schematic text
+  const textWidth = text => ruler.measureText(text).width;
   const types = {
     resistor: {
       ...twoTerminal, name: 'Resistor', prefix: 'R', value: '10 kΩ', draw: sym.resistor,
+      quantity: { units: [['Ω', 1], ['kΩ', 1e3], ['MΩ', 1e6]], range: [1, 999e6], limits: '1 Ω to 999 MΩ' },   // what sym.bands can show
       intro: 'Limits current. The voltage across it follows Ohm’s law: V = I × R.',
       details: {
         'Reading the symbol': ['A box (IEC) or a zigzag (US). Both mean the same: use the switch at the top of the page to change style.', 'It has no polarity, so it works either way round.', 'The value may be written 4k7 for 4.7 kΩ, or 10R for 10 Ω.'],
@@ -1494,6 +1506,7 @@
     },
     capacitor: {
       ...twoTerminal, name: 'Capacitor', prefix: 'C', value: '100 nF', draw: sym.capacitor,
+      quantity: { units: [['pF', 1], ['nF', 1e3], ['µF', 1e6]], range: [1, 1e11], limits: '1 pF to 100000 µF' },
       intro: 'Stores charge. It resists sudden changes in voltage, and blocks DC once it is charged.',
       details: {
         'Reading the symbol': ['Two parallel plates with a gap: no DC path from one side to the other.', 'This symbol is for a non-polarised capacitor. A plus sign or a curved plate marks a polarised one, which must be fitted the right way round.'],
@@ -1503,7 +1516,7 @@
       }
     },
     switch: {
-      ...twoTerminal, name: 'Switch', prefix: 'S', draw: sym.switch,
+      ...twoTerminal, name: 'Switch', prefix: 'S', closes: true, draw: sym.switch,
       intro: 'Connects or disconnects two points. Closed means connected, open means disconnected.',
       details: {
         'Reading the symbol': ['The blade shows the resting position. Here it is open.', 'Two contacts and one blade: a single-pole, single-throw (SPST) switch.'],
@@ -1513,7 +1526,7 @@
       }
     },
     nmos: {
-      name: 'N-channel MOSFET', prefix: 'Q', draw: sym.nmos,
+      name: 'N-channel MOSFET', prefix: 'Q', partNumber: true, draw: sym.nmos,
       terminals: () => [['gate', 0, 0, -1, 0], ['drain', 60, -40, 0, -1], ['source', 60, 40, 0, 1]],
       box: () => [18, -44, 50, 88],
       intro: 'A switch controlled by voltage. It turns on when the gate is far enough above the source.',
@@ -1525,7 +1538,7 @@
       }
     },
     pmos: {
-      name: 'P-channel MOSFET', prefix: 'Q', draw: sym.pmos,
+      name: 'P-channel MOSFET', prefix: 'Q', partNumber: true, draw: sym.pmos,
       terminals: () => [['gate', 0, 0, -1, 0], ['source', 60, -40, 0, -1], ['drain', 60, 40, 0, 1]],
       box: () => [18, -44, 50, 88],
       intro: 'A switch controlled by voltage. It turns on when the gate is far enough below the source.',
@@ -1538,6 +1551,7 @@
     },
     supply: {
       name: 'Supply', labelOnly: true, ref: 'VCC', value: '5 V', draw: sym.supply,
+      quantity: { units: [['V', 1]], range: [0.1, 1000], limits: '0.1 V to 1000 V' },
       terminals: () => [['terminal', 0, 0, 0, 1]], box: () => [-22, -52, 44, 42],
       intro: 'Marks a connection to a positive supply rail. Every symbol with the same name is the same net.',
       details: {
@@ -1560,7 +1574,7 @@
     },
     net: {
       name: 'Net label', labelOnly: true, prefix: 'NET', draw: sym.netLabel,
-      terminals: () => [['terminal', 0, 0, -1, 0]], box: () => [10, -14, 52, 28],
+      terminals: () => [['terminal', 0, 0, -1, 0]], box: ({ ref }) => [10, -14, Math.max(52, 10 + textWidth(ref)), 28],
       intro: 'Gives a connection a name, so that it can continue elsewhere without a long wire.',
       details: {
         'Reading the symbol': ['Labels with exactly the same name on a sheet are connected.', 'On a schematic with several sheets, check whether the label is local to its sheet or global.', 'A # at the end, as in RST#, usually means active low.'],
@@ -1570,7 +1584,7 @@
       }
     },
     chip: {
-      name: 'Chip (IC)', prefix: 'U',
+      name: 'Chip (IC)', prefix: 'U', partNumber: true,
       draw: part => sym.block({ ...part, width: 120, pins: [{ name: 'VDD', side: 'top', at: 60 }, { name: 'GND', side: 'bottom', at: 60 }, { name: 'IN', side: 'left', at: 40 }, { name: 'OUT', side: 'right', at: 40 }] }),
       terminals: () => [['VDD', 60, -20, 0, -1], ['GND', 60, 100, 0, 1], ['IN', -20, 40, -1, 0], ['OUT', 140, 40, 1, 0]],
       box: () => [0, 0, 120, 80],
@@ -1585,18 +1599,20 @@
   };
 
   // --- State ---
-  // { parts: [{ id, type, ref, x, y, dir }], wires: [[part id, terminal index, part id, terminal index]] }
+  // value and closed are only there once they have been set.
+  // { parts: [{ id, type, ref, x, y, dir, value?, closed? }], wires: [[part id, terminal index, part id, terminal index]] }
   const GRID = 20, WIDTH = 760, HEIGHT = 560;
   const snap = n => Math.round(n / GRID) * GRID;
   const terminalsOf = part => types[part.type].terminals(part);
+  const valueOf = part => part.value ?? types[part.type].value ?? '';
 
   // If this throws on malformed data, store.get() treats that as invalid.
   function isValidSandbox({ parts, wires }) {
     const byId = new Map(parts.map(part => [part.id, part]));
     return byId.size === parts.length &&
-      parts.every(({ id, type, ref, x, y, dir }) => Number.isInteger(id) && Object.hasOwn(types, type) &&
+      parts.every(({ id, type, ref, x, y, dir, value = '', closed = false }) => Number.isInteger(id) && Object.hasOwn(types, type) &&
         typeof ref === 'string' && x % GRID === 0 && y % GRID === 0 && x >= 0 && x <= WIDTH && y >= 0 && y <= HEIGHT &&
-        (dir === 'down' || dir === 'right')) &&
+        (dir === 'down' || dir === 'right') && typeof value === 'string' && typeof closed === 'boolean') &&
       wires.every(([a, i, b, j]) => terminalsOf(byId.get(a))[i] && terminalsOf(byId.get(b))[j]);
   }
 
@@ -1620,7 +1636,7 @@
     const xs = [left, left + width, ...ends.map(end => end[1])], ys = [top, top + height, ...ends.map(end => end[2])];
     const clamp = (n, values, size, after) =>
       Math.min(Math.max(snap(n), Math.ceil((10 - Math.min(...values)) / GRID) * GRID), Math.floor((size - after - Math.max(...values)) / GRID) * GRID);
-    part.x = clamp(x, xs, WIDTH, 50);
+    part.x = clamp(x, xs, WIDTH, Math.max(50, 12 + textWidth(part.ref), 12 + textWidth(valueOf(part))));
     part.y = clamp(y, ys, HEIGHT, 10);
   }
 
@@ -1688,7 +1704,7 @@
   const layer = name => canvas.querySelector(`[data-layer="${name}"]`);
   canvas.style.cssText = `width:100%;min-width:${WIDTH}px;height:${HEIGHT}px`;
 
-  const symbol = part => types[part.type].draw({ ref: part.ref, value: types[part.type].value, dir: part.dir, x: 0, y: 0 });
+  const symbol = part => types[part.type].draw({ ref: part.ref, value: valueOf(part), closed: part.closed, dir: part.dir, x: 0, y: 0 });
   const sample = type => ({ type, ref: types[type].ref ?? `${types[type].prefix}1`, dir: 'down' });
   const toPath = points => points.length ? 'M' + points.map(point => point.join(' ')).join('L') : '';
 
@@ -1728,12 +1744,77 @@
     button('details').disabled = !part;
     button('delete').disabled = !selected;
     button('clear').disabled = !parts.length;
-    const status = pending ? 'Now choose the terminal to connect to, or press Escape to cancel.'
+    showSettings(part);
+    const status = problem ? problem
+      : pending ? 'Now choose the terminal to connect to, or press Escape to cancel.'
       : part ? `Selected: ${types[part.type].name} ${part.ref}`
       : selected ? 'Selected: wire'
-      : parts.length ? 'Select a component or a wire to change it.' : 'The canvas is empty. Drag a component here, or press one in the list to add it.';
+      : parts.length ? 'Select a component to change its settings, or a wire to delete it.' : 'The canvas is empty. Drag a component here, or press one in the list to add it.';
     if (element('status').textContent !== status) element('status').textContent = status;
   }
+
+  // --- Settings of the selected component ---
+  let configured = null;   // the part whose settings are shown, undefined for none
+  let problem = '';        // why what is typed there can't be used
+  const settings = element('settings');
+
+  // Always takes the same space, so that the canvas doesn't move when a component is selected.
+  function showSettings(part) {
+    if (part === configured) return;
+    configured = part;
+    problem = '';
+    const { quantity, partNumber, closes } = part ? types[part.type] : { partNumber: true };
+    const field = (label, control) => `<label class="min-w-0"><span class="mb-1 block text-lab-muted">${label}</span>${control}</label>`;
+    const text = (name, value, length, width) =>
+      `<input name="${name}" value="${sym.esc(value)}" maxlength="${length}" autocomplete="off" spellcheck="false" class="sandbox-field ${width}"${part ? '' : ' disabled'}>`;
+    const [number, unit] = part ? valueOf(part).split(' ') : [];
+    settings.innerHTML = field('Name', text('ref', part?.ref ?? '', 8, 'w-28')) +
+      (quantity ? field('Value', `<input name="number" type="number" step="any" value="${sym.esc(number)}" autocomplete="off" class="sandbox-field w-28">`) +
+        field('Unit', `<select name="unit" class="sandbox-field">${quantity.units.map(([name]) => `<option${name === unit ? ' selected' : ''}>${name}</option>`).join('')}</select>`) : '') +
+      (partNumber ? field(part ? 'Part number' : 'Value', text('value', part ? valueOf(part) : '', 12, 'w-36')) : '') +
+      (closes ? field('State', `<select name="closed" class="sandbox-field"><option value="">Open</option><option value="true"${part.closed ? ' selected' : ''}>Closed</option></select>`) : '');
+  }
+
+  // Each returns what to change in the part, or a text that says what is wrong.
+  function readName(part, input) {
+    const ref = input.value.trim();
+    if (!ref) return 'Enter a name.';
+    // Supplies, grounds and net labels with the same name are the same net, so they may share it.
+    if (!types[part.type].labelOnly && parts.some(other => other !== part && !types[other.type].labelOnly && other.ref === ref)) return `Another component is already called ${ref}.`;
+    return { ref };
+  }
+  function readQuantity(part, input, unit) {
+    const { units, range: [min, max], limits } = types[part.type].quantity;
+    const number = Number(input.valueAsNumber.toPrecision(3));
+    const size = number * units.find(([name]) => name === unit)[1];
+    return size >= min && size <= max ? { value: `${number} ${unit}` } : `Enter a value from ${limits}.`;
+  }
+
+  settings.addEventListener('input', () => {
+    const part = configured;
+    const control = name => settings.querySelector(`[name="${name}"]`);
+    const results = [[control('ref'), readName(part, control('ref'))]];
+    if (control('number')) results.push([control('number'), readQuantity(part, control('number'), control('unit').value)]);
+    if (control('value')) results.push([control('value'), { value: control('value').value.trim() }]);
+    if (control('closed')) results.push([control('closed'), { closed: control('closed').value === 'true' }]);
+    problem = '';
+    results.forEach(([input, result]) => {
+      const wrong = typeof result === 'string';
+      input.setAttribute('aria-invalid', wrong);
+      if (wrong) problem ||= result;
+      else Object.assign(part, result);
+    });
+    place(part, part.x, part.y);   // a longer text needs more room at the edge
+    save();
+  });
+  // Shows the value as it was saved, with three significant digits.
+  settings.addEventListener('change', () => {
+    const input = settings.querySelector('[name="number"]');
+    if (input?.getAttribute('aria-invalid') === 'false') input.value = valueOf(configured).split(' ')[0];
+  });
+  settings.addEventListener('keydown', event => {
+    if (event.key === 'Escape') canvas.querySelector(`[data-key="${selected}"]`)?.focus();
+  });
 
   function render() {
     const focused = canvas.contains(document.activeElement) ? document.activeElement.dataset.key ?? '' : null;
@@ -1924,6 +2005,7 @@
     const [dx, dy] = { ArrowLeft: [-GRID, 0], ArrowRight: [GRID, 0], ArrowUp: [0, -GRID], ArrowDown: [0, GRID] }[event.key] ?? [];
     if (dx !== undefined && part) { place(part, part.x + dx, part.y + dy); save(); }
     else if ((event.key === 'Enter' || event.key === ' ') && key?.startsWith('terminal')) pressTerminal(key);
+    else if (event.key === 'Enter' && part) settings.querySelector('input').select();
     else if ((event.key === 'Delete' || event.key === 'Backspace') && selected) remove();
     else if (event.key.toLowerCase() === 'r' && part) rotate();
     else if (event.key === 'Escape') { selected = pending = null; mark(); }
