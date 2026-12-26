@@ -33,12 +33,14 @@ A compact table of common net labels and pins (`EN`, `FB`, `VCC`/`VDD`, `GND`/`V
 - A list of component types: resistor, capacitor, switch, N-channel and P-channel MOSFET, supply, ground, net label and chip
 - Components are dragged from the list and dropped on a canvas, where they snap to a grid. They can be moved, rotated (two-terminal parts), wired terminal to terminal, and deleted
 - The selected component can be configured: every component's name, the value of a resistor, capacitor or supply, the part number of a MOSFET or chip, and whether a switch is open or closed. Parts need unique names; supplies, grounds and net labels may share one, because the same name means the same net
-- For drawing only: the circuit is not simulated
+- **Power on** shows the steady DC state of the drawn circuit: flow animated on wires and components, the voltage at each net label, and the voltages and current of the selected component or wire. It follows changes to the drawing while the power is on
+- It uses the configured values and names: symbols with the same name are one net, and every ground is 0 V. While the power is on, pressing a switch opens or closes it. MOSFETs turn on at a 2 V gate threshold and have a body diode, capacitors are fully charged, and the chip is a simple buffer (`OUT` follows `IN`). Changes over time are not simulated
+- A short circuit shuts the supply down and highlights its path in red. A floating gate or chip input gives a warning
 - Each component type has a details page (`#component-<type>`): how to read its symbol, where it's used, how to test it and its failure modes. It shows the symbol and the rendered component side by side
 
 ## Data & storage
 - No backend. Content lives inside the file
-- The browser's `localStorage` keeps the resistor style, the view, the quiz in progress (puzzle order, current puzzle, answers, hints used, score), and the sandbox drawing, so a reload resumes where the learner left off
+- The browser's `localStorage` keeps the resistor style, the view, the quiz in progress (puzzle order, current puzzle, answers, hints used, score), and the sandbox drawing (with its settings; the power starts off), so a reload resumes where the learner left off
 - **Restart** and **Shuffle** replace the saved quiz with a fresh one
 - If saved data is missing, unreadable or storage is blocked, the app starts fresh and still works
 
@@ -72,6 +74,7 @@ Only user accounts and a backend.
   - Restart and Shuffle reset the score and progress correctly
   - In the sandbox, every component can be dragged from the list, dropped, moved, wired and deleted, with mouse and touch, and a reload restores the drawing
   - In the sandbox, every setting of the selected component updates the drawing, an invalid one is explained and not saved, and a reload restores them
+  - In the sandbox, turning the power on shows the right flow, voltages and warnings, also after a switch is operated or the drawing is changed, and turning it off removes them
   - Every component type's details page opens from the list, and the browser's Back button returns to the sandbox
 
 ## Open questions

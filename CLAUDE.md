@@ -25,6 +25,7 @@
   - Restart and Shuffle reset the score and progress correctly
   - In the sandbox, every component can be dragged from the list, dropped, moved, wired and deleted, with mouse and touch, and a reload restores the drawing
   - In the sandbox, every setting of the selected component updates the drawing, an invalid one is explained and not saved, and a reload restores them
+  - In the sandbox, turning the power on shows the right flow, voltages and warnings, also after a switch is operated or the drawing is changed, and turning it off removes them
   - Every component type's details page opens from the list, and the browser's Back button returns to the sandbox
 
 ## Conventions

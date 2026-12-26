@@ -100,7 +100,7 @@
   #sandbox-canvas [data-key] { cursor: grab; outline: none; }
   #sandbox-canvas [data-terminal] { cursor: crosshair; }
   #sandbox-canvas [data-layer="wires"] [data-key] { cursor: pointer; }
-  #sandbox-canvas [data-layer="dots"], #sandbox-canvas [data-layer="preview"] { pointer-events: none; }
+  #sandbox-canvas [data-layer="dots"], #sandbox-canvas [data-layer="readings"], #sandbox-canvas [data-layer="preview"] { pointer-events: none; }
   #sandbox-canvas [data-layer="preview"] { fill: none; stroke: var(--lab-signal); stroke-width: 2; stroke-dasharray: 5 5; }
   #sandbox-canvas .grab { fill: transparent; }
   #sandbox-canvas circle.hit { fill: transparent; }
@@ -111,6 +111,8 @@
   #sandbox-canvas [data-selected] { --stroke: var(--lab-signal); }
   #sandbox-canvas [data-selected] .grab { stroke: var(--lab-signal); stroke-dasharray: 4 3; }
   #sandbox-canvas :focus-visible .grab { stroke: var(--lab-ink); }
+  #sandbox-canvas [data-powered] { --stroke: var(--lab-live); }
+  #sandbox-canvas [data-layer="readings"] text { fill: var(--lab-live); }
   .sandbox-thumb { width: 48px; height: 48px; flex: none; }
   [data-type]:not([data-type="supply"], [data-type="ground"], [data-type="net"]) > .sandbox-thumb text { display: none; }
   @media (min-width: 768px) { .sandbox-thumb { margin-inline: 0; } }
@@ -119,6 +121,7 @@
   .sandbox-action { border: 1px solid var(--lab-line); border-radius: .5rem; background: var(--lab-card); padding: .5rem .75rem; font-size: .875rem; }
   .sandbox-action:hover { color: var(--lab-signal); }
   .sandbox-action:focus-visible { outline: 2px solid var(--lab-signal); }
+  .sandbox-action[data-on] { border-color: var(--lab-live); color: var(--lab-live); }
   .sandbox-action:disabled { opacity: .4; color: inherit; }
   .sandbox-field { display: block; height: 2.5rem; border: 1px solid var(--lab-line); border-radius: .5rem; background: var(--lab-card); padding: 0 .5rem; font-size: 1rem; }
   .sandbox-field:focus-visible { outline: 2px solid var(--lab-signal); }
@@ -1450,11 +1453,12 @@
 <section id="panel-sandbox" role="tabpanel" aria-labelledby="tab-sandbox" tabindex="0" hidden>
   <div id="sandbox-editor">
     <h2 class="text-lg font-semibold">Sandbox</h2>
-    <p class="mt-1 text-lab-muted">Drag a component from the list onto the canvas. Then drag from one terminal to another to connect them with a wire. Select a component to change its name, value or state. This is for drawing only: the circuit is not simulated.</p>
+    <p class="mt-1 text-lab-muted">Drag a component from the list onto the canvas. Then drag from one terminal to another to connect them with a wire. Turn the power on to see where current flows, and select a component or a wire to read its voltages and current. A selected component’s name, value or state can be changed.</p>
     <div class="mt-4 grid gap-4 md:grid-cols-[13rem_minmax(0,1fr)]">
       <ul id="sandbox-list" aria-label="Components" class="flex gap-2 overflow-x-auto pb-2 md:block md:space-y-2 md:overflow-visible md:pb-0"></ul>
       <div class="min-w-0">
         <div class="flex flex-wrap gap-2">
+          <button type="button" data-action="power" class="sandbox-action">Power on</button>
           <button type="button" data-action="rotate" class="sandbox-action">Rotate</button>
           <button type="button" data-action="details" class="sandbox-action">Details</button>
           <button type="button" data-action="delete" class="sandbox-action">Delete</button>
@@ -1462,12 +1466,14 @@
         </div>
         <div id="sandbox-settings" role="group" aria-label="Component settings" class="mt-2 flex gap-2 text-sm"></div>
         <p id="sandbox-status" aria-live="polite" class="mt-2 min-h-10 text-sm text-lab-muted"></p>
+        <p id="sandbox-power" aria-live="polite" class="mt-1 text-sm" hidden></p>
         <div id="sandbox-scroll" class="mt-2 overflow-x-auto rounded-xl border border-lab-line bg-lab-card">
           <svg id="sandbox-canvas" class="schematic" role="group" aria-label="Sandbox canvas" tabindex="-1">
-            <g data-layer="wires"></g><g data-layer="parts"></g><g data-layer="dots"></g><path data-layer="preview" d=""/>
+            <g data-layer="wires"></g><g data-layer="parts"></g><g data-layer="dots"></g><g data-layer="readings"></g><path data-layer="preview" d=""/>
           </svg>
         </div>
         <p class="mt-2 text-sm text-lab-muted">A hollow circle is a terminal with nothing connected. A dot joins wires; wires that cross without a dot are not connected. Keyboard: arrow keys move the selected component, <kbd>Enter</kbd> goes to its settings and <kbd>Escape</kbd> back, <kbd>R</kbd> rotates it, <kbd>Delete</kbd> removes it, and <kbd>Enter</kbd> on two terminals connects them.</p>
+        <p class="mt-2 text-sm text-lab-muted">With the power on, press a switch, or <kbd>Space</kbd> on it, to open or close it. Net labels show their voltage. The readings are steady DC values, so a capacitor is fully charged and carries no current. A MOSFET starts to turn on at 2 V between gate and source, and the chip is a simple buffer: OUT is high when IN is high.</p>
       </div>
     </div>
   </div>
@@ -1619,6 +1625,8 @@
   let { parts, wires } = store.get('sandbox', { parts: [], wires: [] }, isValidSandbox);
   let selected = null;  // the data-key of a part or wire: 'part-3', 'wire-0'
   let pending = null;   // the data-key of the terminal where a wire starts: 'terminal-3-0'
+  let powered = false;  // not saved: a reload starts with the power off
+  let circuit = null;   // the result of simulate() while the power is on
 
   const partOf = id => parts.find(part => part.id === id);
   const selectedPart = () => parts.find(part => `part-${part.id}` === selected);
@@ -1698,6 +1706,230 @@
     }).map(([, point]) => point);
   }
 
+  // --- Power: the steady DC state of the drawn circuit ---
+  const OHMS = { wire: 1e-3, mosfet: 0.05, chipSupply: 1e3, chipOutput: 50 };
+  const THRESHOLD = 2, GAIN = 10;   // a MOSFET's gate threshold (V), and its current per volt above that (A/V)
+  const DIODE = 0.6;                // the voltage across a MOSFET's conducting body diode
+  const CHIP_MINIMUM = 2;           // the supply voltage that a chip needs
+  const CURRENT_LIMIT = 1;          // above this, the supply shuts down
+  const MARGIN = 1e-6;              // keeps rounding from switching a device back and forth
+
+  // The value of a part in the first of its type's units, such as 10000 for '10 kΩ'.
+  const sizeOf = part => {
+    const [number, unit] = valueOf(part).split(' ');
+    return number * types[part.type].quantity.units.find(([name]) => name === unit)[1];
+  };
+
+  // A branch carries a current from one node to another: the sum of volts × factor over its terms, plus
+  // constant. key is the part or wire it belongs to; against means that it runs from bottom to top there.
+  const ohmic = (key, from, to, ohms, drop = 0, against = false) =>
+    ({ key, from, to, against, terms: [[from, 1 / ohms], [to, -1 / ohms]], constant: -drop / ohms });
+  const currentIn = ({ terms, constant }, volts) => terms.reduce((sum, [node, factor]) => sum + factor * volts[node], constant);
+
+  // MOSFETs and chips switch: update() sets the state that fits the voltages and returns whether it changed.
+  function mosfetDevice(part, [gate, top, bottom]) {
+    const key = `part-${part.id}`, sign = part.type === 'nmos' ? 1 : -1, source = sign === 1 ? bottom : top;
+    return {
+      key, channel: 'off', diode: false,
+      update({ volts, driven }) {
+        const above = sign * (volts[gate] - volts[source]) - THRESHOLD, across = volts[top] - volts[bottom];
+        const channel = !driven.has(gate) || above <= (this.channel === 'partly on' ? -MARGIN : 0) ? 'off'
+          : GAIN * above < across / OHMS.mosfet ? 'partly on' : 'on';
+        const diode = -across > DIODE - (this.diode ? MARGIN : 0);
+        const changed = channel !== this.channel || diode !== this.diode;
+        Object.assign(this, { channel, diode });
+        return changed;
+      },
+      branches() {
+        return [
+          ...(this.channel === 'on' ? [ohmic(key, top, bottom, OHMS.mosfet)] : []),
+          ...(this.channel === 'partly on' ? [{ key, from: top, to: bottom, terms: [[gate, sign * GAIN], [source, -sign * GAIN]], constant: -GAIN * THRESHOLD }] : []),
+          ...(this.diode ? [ohmic(key, bottom, top, OHMS.mosfet, DIODE, true)] : [])
+        ];
+      },
+      warning: ({ driven }) => !driven.has(gate) && (driven.has(top) || driven.has(bottom))
+        ? `${part.ref}’s gate is floating, so a real one could switch at random. Here it stays off.` : '',
+      reading() { return this.diode ? 'body diode conducts' : this.channel; }
+    };
+  }
+  function chipDevice(part, [vdd, gnd, input, output]) {
+    const key = `part-${part.id}`;
+    return {
+      key, state: 'no power',
+      update({ volts, driven }) {
+        const supply = volts[vdd] - volts[gnd];
+        const state = supply < CHIP_MINIMUM ? 'no power'
+          : driven.has(input) && volts[input] - volts[gnd] > supply / 2 ? 'output high' : 'output low';
+        const changed = state !== this.state;
+        this.state = state;
+        return changed;
+      },
+      branches() {
+        return [
+          ohmic(key, vdd, gnd, OHMS.chipSupply),
+          ...(this.state === 'output high' ? [ohmic(key, vdd, output, OHMS.chipOutput)] : []),
+          ...(this.state === 'output low' ? [ohmic(key, output, gnd, OHMS.chipOutput)] : [])
+        ];
+      },
+      warning({ driven }) {
+        return this.state !== 'no power' && !driven.has(input) ? `${part.ref}’s input is floating, so a real one could read either level. Here it reads low.` : '';
+      },
+      reading() { return this.state; }
+    };
+  }
+
+  // Finds the voltages at which the currents of every node add up to zero. fixed maps the nodes of
+  // supplies and grounds to volts. A node with no path to any of them is not driven: it gets 0 V.
+  function solve(count, fixed, branches) {
+    const driven = new Set(fixed.keys());
+    for (let size = -1; size !== driven.size;) {
+      size = driven.size;
+      branches.forEach(({ from, to }) => { if (driven.has(from) || driven.has(to)) driven.add(from).add(to); });
+    }
+    const volts = Array(count).fill(0);
+    fixed.forEach((value, node) => { volts[node] = value; });
+    const unknown = [...driven].filter(node => !fixed.has(node)), size = unknown.length;
+    const column = new Map(unknown.map((node, i) => [node, i]));
+    // The last column is the right-hand side. A tiny leak to GND keeps the equations solvable.
+    const rows = unknown.map((_, i) => Array.from({ length: size + 1 }, (_, j) => i === j ? 1e-12 : 0));
+    branches.forEach(({ from, to, terms, constant }) => [[from, 1], [to, -1]].forEach(([node, sign]) => {
+      const row = rows[column.get(node)];
+      if (!row) return;
+      row[size] -= sign * constant;
+      terms.forEach(([other, factor]) => {
+        if (column.has(other)) row[column.get(other)] += sign * factor;
+        else row[size] -= sign * factor * volts[other];
+      });
+    }));
+    // Gaussian elimination
+    for (let i = 0; i < size; i++) {
+      let pivot = i;
+      for (let k = i + 1; k < size; k++) if (Math.abs(rows[k][i]) > Math.abs(rows[pivot][i])) pivot = k;
+      [rows[i], rows[pivot]] = [rows[pivot], rows[i]];
+      for (let k = i + 1; k < size; k++) {
+        const factor = rows[k][i] / rows[i][i];
+        if (factor) for (let j = i; j <= size; j++) rows[k][j] -= factor * rows[i][j];
+      }
+    }
+    for (let i = size - 1; i >= 0; i--) {
+      let sum = rows[i][size];
+      for (let j = i + 1; j < size; j++) sum -= rows[i][j] * volts[unknown[j]];
+      volts[unknown[i]] = sum / rows[i][i];
+    }
+    return { volts, driven };
+  }
+
+  // Returns { problem: 'short' | 'unstable' | null, overloaded, volts, driven, currents, supplied, devices, node }.
+  // currents maps the keys of parts and wires to amperes, from the first terminal to the second.
+  function simulate() {
+    const nodes = new Map();   // terminals in the same place are the same node
+    allTerminals().forEach(({ x, y }) => { if (!nodes.has(`${x},${y}`)) nodes.set(`${x},${y}`, nodes.size); });
+    const node = (id, i) => { const { x, y } = terminalAt(id, i); return nodes.get(`${x},${y}`); };
+
+    const fixed = new Map(), fixedParts = [], devices = [], overloaded = new Set(), names = new Map();
+    const branches = wires.map(([a, i, b, j], n) => ohmic(`wire-${n}`, node(a, i), node(b, j), OHMS.wire));
+    parts.forEach(part => {
+      const key = `part-${part.id}`, ends = terminalsOf(part).map((_, i) => node(part.id, i)), [first, second] = ends;
+      if (part.type === 'resistor') branches.push(ohmic(key, first, second, sizeOf(part)));
+      if (part.type === 'switch' && part.closed) branches.push(ohmic(key, first, second, OHMS.wire));
+      if (part.type === 'nmos' || part.type === 'pmos') devices.push(mosfetDevice(part, ends));
+      if (part.type === 'chip') devices.push(chipDevice(part, ends));
+      if (types[part.type].labelOnly) {   // symbols with the same name are the same net
+        if (names.has(part.ref)) branches.push(ohmic(key, names.get(part.ref), first, OHMS.wire));
+        else names.set(part.ref, first);
+      }
+      if (part.type === 'supply' || part.type === 'ground') {
+        const value = part.type === 'supply' ? sizeOf(part) : 0;
+        if (fixed.has(first) && fixed.get(first) !== value)
+          fixedParts.filter(other => other.node === first).concat({ key }).forEach(other => overloaded.add(other.key));
+        else fixed.set(first, value);
+        fixedParts.push({ key, node: first, isGround: part.type === 'ground' });
+      }
+    });
+
+    // Switches one device at a time, in turn, until all of them fit the voltages.
+    const turns = [...devices];
+    let all, state, settled = false;
+    for (let tries = 0; tries < 200 && !settled; tries++) {
+      all = [...branches, ...devices.flatMap(device => device.branches())];
+      state = solve(nodes.size, fixed, all);
+      const next = turns.findIndex(device => device.update(state));
+      if (next < 0) settled = true;
+      else turns.push(...turns.splice(0, next + 1));
+    }
+
+    const currents = new Map(), leaving = new Map([...fixed.keys()].map(fixedNode => [fixedNode, 0]));
+    all.forEach(branch => {
+      const current = currentIn(branch, state.volts);
+      currents.set(branch.key, (currents.get(branch.key) ?? 0) + (branch.against ? -current : current));
+      if (leaving.has(branch.from)) leaving.set(branch.from, leaving.get(branch.from) + current);
+      if (leaving.has(branch.to)) leaving.set(branch.to, leaving.get(branch.to) - current);
+    });
+    fixedParts.forEach(part => currents.set(part.key, part.isGround ? -leaving.get(part.node) : leaving.get(part.node)));
+    const rounding = 1e-10 * Math.max(0, ...fixed.values());   // a smaller current than this is not real
+    currents.forEach((current, key) => {
+      if (Math.abs(current) > CURRENT_LIMIT) overloaded.add(key);
+      if (Math.abs(current) < rounding) currents.set(key, 0);
+    });
+    const supplied = [...leaving.values()].reduce((sum, current) => sum + (current < rounding ? 0 : current), 0);
+    const problem = overloaded.size && (settled || !devices.length) ? 'short' : settled ? null : 'unstable';
+    return { ...state, problem, overloaded, currents, supplied, devices, node };
+  }
+
+  const voltsText = volts => format(Math.round(volts * 1e3) / 1e3, 'V');
+  const ampsText = amps => format(Math.abs(amps), 'A');
+  const nodeText = node => circuit.driven.has(node) ? voltsText(circuit.volts[node]) : 'floating';
+
+  // What to add to the text about the selected part or wire while the power is on.
+  function partReading(part) {
+    if (!circuit || circuit.problem) return '';
+    const key = `part-${part.id}`, ends = terminalsOf(part);
+    const device = circuit.devices.find(device => device.key === key);
+    const state = device?.reading() ?? (part.type === 'switch' ? part.closed ? 'closed' : 'open' : '');
+    const volts = ends.map(([name], i) => `${ends.length > 1 ? `${name} ` : ''}${nodeText(circuit.node(part.id, i))}`).join(', ');
+    const current = part.type === 'net' || part.type === 'chip' ? '' : `, current ${ampsText(circuit.currents.get(key) ?? 0)}`;
+    return `${state && ` (${state})`}: ${volts}${current}`;
+  }
+  function wireReading(i) {
+    if (!circuit || circuit.problem) return '';
+    return `: ${nodeText(circuit.node(wires[i][0], wires[i][1]))}, current ${ampsText(circuit.currents.get(`wire-${i}`))}`;
+  }
+
+  function powerText() {
+    const { problem, supplied, devices } = circuit;
+    if (problem === 'short') return `Short circuit: more than ${CURRENT_LIMIT} A flows through the parts in red, so the supply has shut down. Look for a path with too little resistance from a supply to GND, or to a supply with another voltage.`;
+    if (problem === 'unstable') return 'This circuit never settles: its output keeps changing its own input. Only circuits with a steady state can be shown.';
+    const missing = ['supply', 'ground'].filter(type => !parts.some(part => part.type === type)).map(type => types[type].ref);
+    const result = missing.length ? `Power is on, but the circuit has no ${missing.join(' or ')}.`
+      : !supplied ? 'Power is on, but no current flows: there is no closed path from a supply to GND.'
+      : `Power is on. The supply delivers ${ampsText(supplied)}.`;
+    return [result, ...devices.map(device => device.warning(circuit)).filter(Boolean)].join(' ');
+  }
+
+  // Shows the flow, the faults and the voltages of the net labels, or removes them when the power is off.
+  function showPower() {
+    const drawn = key => key.startsWith('wire') ? `[data-key="${key}"]` : `[data-key="${key}"] .component`;
+    setFlow(canvas, '[data-flow]', null);
+    canvas.querySelectorAll('[data-fault], [data-powered]').forEach(el => { delete el.dataset.fault; delete el.dataset.powered; });
+    const works = circuit && !circuit.problem;
+    if (works) {
+      circuit.currents.forEach((current, key) => {
+        const isChip = circuit.devices.some(device => device.key === key && device.state);
+        if (!isChip && current) setFlow(canvas, drawn(key), current > 0 ? 'forward' : 'reverse');
+      });
+      circuit.devices.filter(({ state }) => state && state !== 'no power').forEach(({ key }) => { canvas.querySelector(drawn(key)).dataset.powered = ''; });
+    }
+    if (circuit?.problem === 'short') circuit.overloaded.forEach(key => { canvas.querySelector(drawn(key)).dataset.fault = 'fault'; });
+    // Wires can share a segment: those with current go on top.
+    layer('wires').append(...layer('wires').querySelectorAll('[data-flow], [data-fault]'));
+    layer('readings').innerHTML = !works ? '' : parts.filter(part => part.type === 'net').map(part =>
+      `<text class="value" x="${part.x + 13}" y="${part.y + 21}">${nodeText(circuit.node(part.id, 0))}</text>`).join('');
+    const text = circuit ? powerText() : '';
+    element('power').hidden = !circuit;
+    element('power').className = `mt-1 text-sm ${circuit?.problem ? 'text-lab-fault' : 'text-lab-live'}`;
+    if (element('power').textContent !== text) element('power').textContent = text;
+  }
+
   // --- Drawing ---
   const element = id => document.getElementById(`sandbox-${id}`);
   const canvas = element('canvas'), scroll = element('scroll'), listing = element('list');
@@ -1710,7 +1942,7 @@
 
   const partHtml = part => {
     const [x, y, width, height] = types[part.type].box(part);
-    const label = `${types[part.type].name} ${sym.esc(part.ref)}`;
+    const label = `${types[part.type].name} ${sym.esc(part.ref)}${part.type === 'switch' ? part.closed ? ', closed' : ', open' : ''}`;
     return `<g data-id="${part.id}" transform="translate(${part.x} ${part.y})">
       <g data-key="part-${part.id}" tabindex="0" role="button" aria-label="${label}">
         <rect class="grab" x="${x}" y="${y}" width="${width}" height="${height}" rx="6"/>${symbol(part)}</g>
@@ -1723,7 +1955,7 @@
   function renderWires() {
     const paths = wires.map(([a, i, b, j]) => route(terminalAt(a, i), terminalAt(b, j)));
     layer('wires').innerHTML = wires.map(([a, , b], i) => `<g data-key="wire-${i}" tabindex="0" role="button" aria-label="Wire from ${sym.esc(partOf(a).ref)} to ${sym.esc(partOf(b).ref)}">
-      <path class="hit" d="${toPath(paths[i])}"/><path class="line" d="${toPath(paths[i])}"/></g>`).join('');
+      <path class="hit" d="${toPath(paths[i])}"/><path class="line" d="${toPath(paths[i])}"/><path class="dashes" d="${toPath(paths[i])}"/></g>`).join('');
     layer('dots').innerHTML = junctions(paths).map(([x, y]) => sym.junction(x, y)).join('');
     const terminals = allTerminals();
     terminals.forEach(end => {
@@ -1731,6 +1963,8 @@
         terminals.some(other => other !== end && other.x === end.x && other.y === end.y);
       canvas.querySelector(`[data-key="terminal-${end.id}-${end.i}"]`).toggleAttribute('data-connected', connected);
     });
+    circuit = powered ? simulate() : null;
+    showPower();
     mark();
   }
 
@@ -1740,6 +1974,9 @@
       el.toggleAttribute('data-selected', el.dataset.key === selected || el.dataset.key === pending));
     const part = selectedPart();
     const button = action => document.querySelector(`#panel-sandbox [data-action="${action}"]`);
+    button('power').disabled = !powered && !parts.length;
+    button('power').textContent = powered ? 'Power off' : 'Power on';
+    button('power').toggleAttribute('data-on', powered);
     button('rotate').disabled = !part || !types[part.type].rotates;
     button('details').disabled = !part;
     button('delete').disabled = !selected;
@@ -1747,8 +1984,8 @@
     showSettings(part);
     const status = problem ? problem
       : pending ? 'Now choose the terminal to connect to, or press Escape to cancel.'
-      : part ? `Selected: ${types[part.type].name} ${part.ref}`
-      : selected ? 'Selected: wire'
+      : part ? `Selected: ${types[part.type].name} ${part.ref}${partReading(part)}`
+      : selected ? `Selected: wire${wireReading(Number(selected.split('-')[1]))}`
       : parts.length ? 'Select a component to change its settings, or a wire to delete it.' : 'The canvas is empty. Drag a component here, or press one in the list to add it.';
     if (element('status').textContent !== status) element('status').textContent = status;
   }
@@ -1849,6 +2086,14 @@
     const turn = part.dir === 'down' ? 40 : -40;   // around the middle
     part.dir = part.dir === 'down' ? 'right' : 'down';
     place(part, part.x - turn, part.y + turn);
+    save();
+  }
+
+  function operate() {
+    const part = selectedPart();
+    if (part?.type !== 'switch') return;
+    part.closed = !part.closed;
+    settings.querySelector('[name="closed"]').value = part.closed || '';
     save();
   }
 
@@ -1971,10 +2216,14 @@
   });
   function release(event) {
     if (event.pointerId !== gesture?.id) return;
-    const { key, isTerminal, moved } = gesture;
+    const { key, isTerminal, moved, part } = gesture;
     gesture = null;
     layer('preview').setAttribute('d', '');
-    if (!isTerminal) { if (moved) save(); return; }
+    if (!isTerminal) {
+      if (moved) save();
+      else if (powered && part && event.type === 'pointerup') operate();
+      return;
+    }
     if (event.type === 'pointercancel') return;
     if (!moved) return pressTerminal(key);
     const [x, y] = position(event);
@@ -2005,6 +2254,7 @@
     const [dx, dy] = { ArrowLeft: [-GRID, 0], ArrowRight: [GRID, 0], ArrowUp: [0, -GRID], ArrowDown: [0, GRID] }[event.key] ?? [];
     if (dx !== undefined && part) { place(part, part.x + dx, part.y + dy); save(); }
     else if ((event.key === 'Enter' || event.key === ' ') && key?.startsWith('terminal')) pressTerminal(key);
+    else if (event.key === ' ' && part?.type === 'switch') operate();
     else if (event.key === 'Enter' && part) settings.querySelector('input').select();
     else if ((event.key === 'Delete' || event.key === 'Backspace') && selected) remove();
     else if (event.key.toLowerCase() === 'r' && part) rotate();
@@ -2015,6 +2265,7 @@
 
   element('editor').addEventListener('click', event => {
     const action = event.target.closest('[data-action]')?.dataset.action;
+    if (action === 'power') { powered = !powered; render(); }
     if (action === 'rotate') rotate();
     if (action === 'delete') remove();
     if (action === 'details') location.hash = `component-${selectedPart().type}`;
@@ -2022,6 +2273,7 @@
       parts = [];
       wires = [];
       selected = pending = null;
+      powered = false;
       save();
     }
   });
