@@ -2,8 +2,6 @@
 
 A single-file web app that teaches beginners to read and troubleshoot circuit schematics by breaking them into subcircuits.
 
-> `index.html` is not here yet: it arrives with the next change. The steps below apply from then on.
-
 ## Run
 
 Open `index.html` in a modern browser with an internet connection. There is nothing to install or build.

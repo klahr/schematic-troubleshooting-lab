@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schematic Troubleshooting Lab</title>
+
+<!-- ===== THEME: every colour is defined here, once ===== -->
+<style>
+  :root {
+    color-scheme: dark;
+    --lab-bg: #0f172a;
+    --lab-card: #1e293b;
+    --lab-line: #475569;    /* borders */
+    --lab-ink: #e2e8f0;     /* text and schematic lines */
+    --lab-muted: #94a3b8;   /* secondary text */
+    --lab-signal: #22d3ee;  /* cyan: signal, selection, focus */
+    --lab-live: #34d399;    /* green: conducting, OK */
+    --lab-fault: #f87171;   /* red: faulty component */
+    --lab-suspect: #fbbf24; /* amber: suspect component */
+  }
+  body { background: var(--lab-bg); color: var(--lab-ink); }
+
+  /* Schematics. A symbol draws with --stroke, so a state only has to change that. */
+  .schematic { display: block; width: 100%; height: auto; margin-inline: auto; --stroke: var(--lab-ink); }
+  .schematic .line { fill: none; stroke: var(--stroke); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .schematic .solid { fill: var(--stroke); }
+  .schematic .contact { fill: var(--lab-card); stroke: var(--stroke); stroke-width: 2; }
+  .schematic text { fill: var(--lab-ink); font: 600 14px ui-sans-serif, system-ui, sans-serif; }
+  .schematic .value { fill: var(--lab-muted); font-weight: 400; font-size: 13px; }
+  .schematic .pin { fill: var(--lab-muted); font-weight: 400; font-size: 11px; }
+  .schematic .halo { fill: none; stroke: none; }
+  .schematic .dashes { fill: none; stroke: none; }
+
+  /* Resistor style: both bodies are always in the SVG and <html data-resistor> picks one. */
+  :root[data-resistor="us"] .resistor-iec,
+  :root:not([data-resistor="us"]) .resistor-us { display: none; }
+
+  /* Switch position: data-closed="true" or "false" on the component. */
+  .schematic [data-closed="true"] .blade-open,
+  .schematic [data-closed="false"] .blade-closed { display: none; }
+
+  /* Current/signal flow: data-flow="forward" or "reverse" (see setFlow). */
+  .schematic [data-flow] { --stroke: var(--lab-live); }
+  .schematic [data-flow] .dashes {
+    stroke: var(--lab-signal); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 5 11;
+    animation: flow .8s linear infinite;
+  }
+  .schematic [data-flow="reverse"] .dashes { animation-direction: reverse; }
+  @keyframes flow { from { stroke-dashoffset: 16; } to { stroke-dashoffset: 0; } }
+  @media (prefers-reduced-motion: reduce) { .schematic [data-flow] .dashes { animation: none; } }
+
+  /* Fault highlight: data-fault="fault" (red) or "suspect" (amber) (see setFault). Wins over flow. */
+  .schematic [data-fault="fault"] { --stroke: var(--lab-fault); }
+  .schematic [data-fault="suspect"] { --stroke: var(--lab-suspect); }
+  .schematic [data-fault] .line { stroke-width: 3; }
+  .schematic [data-fault] .ref { fill: var(--stroke); }
+  .schematic [data-fault] .halo {
+    fill: var(--stroke); fill-opacity: .15; stroke: var(--stroke); stroke-width: 1.5; stroke-dasharray: 4 3;
+  }
+</style>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script>
+  // Exposes the theme to Tailwind: bg-lab-card, text-lab-signal, border-lab-fault/50 ...
+  tailwind.config = {
+    theme: { extend: { colors: { lab: Object.fromEntries(
+      ['bg', 'card', 'line', 'ink', 'muted', 'signal', 'live', 'fault', 'suspect'].map(name =>
+        [name, `color-mix(in srgb, var(--lab-${name}) calc(<alpha-value> * 100%), transparent)`])
+    ) } } }
+  };
+</script>
+
+<!-- ===== SHARED HELPERS: storage and schematic symbols ===== -->
+<script>
+  // --- Storage ---
+  // Never throws. get() returns the fallback when the data is missing, corrupt, blocked or
+  // rejected by isValid; set() returns whether the value was saved.
+  const store = {
+    prefix: 'schematic-lab:',
+    get(key, fallback, isValid = () => true) {
+      try {
+        const raw = localStorage.getItem(this.prefix + key);
+        if (raw === null) return fallback;
+        const value = JSON.parse(raw);
+        return isValid(value) ? value : fallback;
+      } catch { return fallback; }
+    },
+    set(key, value) {
+      try {
+        localStorage.setItem(this.prefix + key, JSON.stringify(value));
+        return true;
+      } catch { return false; }
+    }
+  };
+
+  // --- Schematic symbols ---
+  // HOW TO ADD A SCHEMATIC: build it from sym.* and insert the string anywhere on the page:
+  //
+  //   element.innerHTML = sym.schematic({ label: 'What it shows', width: 320, height: 240, body: [
+  //     sym.wire([[40, 40], [40, 80]], 'top'),
+  //     sym.resistor({ ref: 'R1', value: '10 kΩ', x: 40, y: 80 }),
+  //   ] });
+  //
+  // The resistor switch needs no registration or redraw: sym.resistor() contains both styles and
+  // CSS shows the chosen one. Keep width at about 320 so that labels stay readable on a phone.
+  //
+  // Terminals, relative to the x and y you pass:
+  //   resistor, capacitor, switch   (0,0) and 80 further down, or right with dir: 'right'
+  //   nmos                          gate (0,0), drain (60,-40), source (60,40)
+  //   pmos                          gate (0,0), source (60,-40), drain (60,40)
+  //   ground, supply, netLabel      (0,0)
+  //   block                         x, y is the box's top-left corner; each pin ends 20 outside it
+  // Flow runs from the first terminal to the second, from top to bottom in a MOSFET, and along a
+  // wire in the order of its points.
+  const sym = (() => {
+    const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+    const line = d => `<path class="line" d="${d}"/>`;
+    // A line that carries current: the second path shows the moving dashes.
+    const conductor = d => `${line(d)}<path class="dashes" d="${d}"/>`;
+    const text = (cls, x, y, s, anchor = 'start') =>
+      s ? `<text class="${cls}" x="${x}" y="${y}" text-anchor="${anchor}">${esc(s)}</text>` : '';
+    const halo = (x, y, w, h) => `<rect class="halo" x="${x}" y="${y}" width="${w}" height="${h}" rx="6"/>`;
+    const component = (ref, x, y, content, attrs = '') =>
+      `<g class="component" data-ref="${esc(ref)}" transform="translate(${x} ${y})"${attrs}>${content}</g>`;
+
+    // Drawn left to right and rotated when vertical; the labels are never rotated.
+    function twoTerminal({ ref, value, x, y, dir = 'down', labelSide = 'right' }, art, attrs) {
+      const left = labelSide === 'left';
+      const labels = dir === 'right'
+        ? text('ref', 40, -25, ref, 'middle') + text('value', 40, 34, value, 'middle')
+        : text('ref', left ? -27 : 27, value ? 36 : 45, ref, left ? 'end' : 'start') +
+          text('value', left ? -27 : 27, 53, value, left ? 'end' : 'start');
+      const turn = dir === 'right' ? '' : ' transform="rotate(90)"';
+      return component(ref, x, y, `<g${turn}>${halo(12, -20, 56, 40)}${art}</g>${labels}`, attrs);
+    }
+
+    // Both types share one drawing: the source, tied to the body, is at the bottom (N) or top (P).
+    function mosfet({ ref, value, x, y }, isP) {
+      const s = isP ? -1 : 1;
+      return component(ref, x, y,
+        halo(18, -44, 50, 88) +
+        line('M0 0H28M28 -16V16') +                              // gate
+        line('M36 -21V-10M36 -5V5M36 10V21') +                   // channel
+        conductor('M60 -40V-15H36') + conductor('M36 15H60V40') +
+        line(`M36 0H60V${15 * s}`) +                             // body tied to source
+        `<path class="solid" d="${isP ? 'M54 0L44 -5V5Z' : 'M38 0L48 -5V5Z'}"/>` +
+        text('pin', 6, -6, 'G') +
+        text('pin', 54, -31 * s + 4, 'D', 'end') + text('pin', 54, 31 * s + 4, 'S', 'end') +
+        text('ref', 75, value ? -4 : 5, ref) + text('value', 75, 13, value));
+    }
+
+    return {
+      // label describes the whole drawing to screen readers; body is an array of symbols.
+      schematic: ({ label, width, height, body }) =>
+        `<svg class="schematic" role="img" aria-label="${esc(label)}" viewBox="0 0 ${width} ${height}"` +
+        ` style="max-width:${width * 1.4}px">${body.join('')}</svg>`,
+
+      // points: [[x, y], ...]. The optional id becomes data-wire, for setFlow.
+      wire: (points, id = '') =>
+        `<g class="wire" data-wire="${esc(id)}">${conductor('M' + points.map(p => p.join(' ')).join('L'))}</g>`,
+
+      junction: (x, y) => `<circle class="solid" cx="${x}" cy="${y}" r="4"/>`,
+
+      // Two-terminal parts take { ref, value, x, y, dir: 'down' | 'right', labelSide: 'right' | 'left' }.
+      resistor: part => twoTerminal(part,
+        conductor('M0 0H20') + conductor('M60 0H80') +
+        '<rect class="line resistor-iec" x="20" y="-8" width="40" height="16"/>' +
+        '<path class="line resistor-us" d="M20 0L23.3 -8L30 8L36.7 -8L43.3 8L50 -8L56.7 8L60 0"/>'),
+
+      capacitor: part => twoTerminal(part,
+        conductor('M0 0H36') + conductor('M44 0H80') + line('M36 -14V14M44 -14V14')),
+
+      // To operate a drawn switch, set data-closed on its [data-ref] element.
+      switch: part => twoTerminal(part,
+        conductor('M0 0H22') + conductor('M58 0H80') +
+        `<g class="blade-open">${line('M22 0L54 -16')}</g>` +
+        `<g class="blade-closed">${conductor('M22 0H58')}</g>` +
+        '<circle class="contact" cx="22" cy="0" r="3.5"/><circle class="contact" cx="58" cy="0" r="3.5"/>',
+        ` data-closed="${Boolean(part.closed)}"`),
+
+      nmos: part => mosfet(part, false),
+      pmos: part => mosfet(part, true),
+
+      ground: ({ x, y, ref = 'GND' }) => component(ref, x, y,
+        halo(-20, 4, 40, 22) + conductor('M0 0V10') + line('M-14 10H14M-9 16H9M-4 22H4') +
+        text('ref', 0, 41, ref, 'middle')),
+
+      supply: ({ ref, value, x, y }) => component(ref, x, y,
+        halo(-20, -17, 40, 14) + conductor('M0 -12V0') + line('M-14 -12H14') +
+        text('ref', 0, value ? -37 : -22, ref, 'middle') + text('value', 0, -21, value, 'middle')),
+
+      // An open terminal with the net's name, on the right by default.
+      netLabel: ({ ref, value, x, y, labelSide = 'right' }) => {
+        const left = labelSide === 'left';
+        return component(ref, x, y,
+          halo(-9, -9, 18, 18) + '<circle class="contact" cx="0" cy="0" r="4"/>' +
+          text('ref', left ? -13 : 13, 5, ref, left ? 'end' : 'start') +
+          text('value', left ? -13 : 13, 21, value, left ? 'end' : 'start'));
+      },
+
+      // IC or load. pins: [{ name, side: 'left' | 'right' | 'top' | 'bottom', at }], where at is the
+      // distance along that side from the box's top-left corner.
+      block: ({ ref, value, x, y, width = 80, height = 80, pins = [] }) => component(ref, x, y,
+        halo(-6, -6, width + 12, height + 12) +
+        `<rect class="line" x="0" y="0" width="${width}" height="${height}" rx="3"/>` +
+        pins.map(({ name, side, at }) => ({
+          left: () => conductor(`M-20 ${at}H0`) + text('pin', 5, at + 4, name),
+          right: () => conductor(`M${width} ${at}H${width + 20}`) + text('pin', width - 5, at + 4, name, 'end'),
+          top: () => conductor(`M${at} -20V0`) + text('pin', at, 14, name, 'middle'),
+          bottom: () => conductor(`M${at} ${height}V${height + 20}`) + text('pin', at, height - 6, name, 'middle')
+        })[side]()).join('') +
+        text('ref', width / 2, height / 2 + (value ? -2 : 5), ref, 'middle') +
+        text('value', width / 2, height / 2 + 14, value, 'middle'))
+    };
+  })();
+
+  // Highlights a component: setFault(panel, 'R1'), 'suspect' for amber, or null to clear.
+  function setFault(root, ref, level = 'fault') {
+    root.querySelectorAll(`[data-ref="${CSS.escape(ref)}"]`).forEach(el => {
+      if (level) el.dataset.fault = level; else delete el.dataset.fault;
+    });
+  }
+
+  // Animates current or signal flow: setFlow(panel, '[data-wire="top"], [data-ref="R1"]'),
+  // 'reverse' for the other direction, or null to stop.
+  function setFlow(root, selector, direction = 'forward') {
+    root.querySelectorAll(selector).forEach(el => {
+      if (direction) el.dataset.flow = direction; else delete el.dataset.flow;
+    });
+  }
+</script>
+</head>
+
+<body class="min-h-screen antialiased">
+
+<!-- ===== HEADER: name, resistor switch, tabs ===== -->
+<header class="border-b border-lab-line bg-lab-card">
+  <div class="mx-auto max-w-5xl px-4 pt-4">
+    <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+      <h1 class="text-xl font-bold sm:text-2xl">Schematic Troubleshooting <span class="text-lab-signal">Lab</span></h1>
+      <fieldset id="resistor-switch" class="flex items-center text-sm">
+        <legend class="float-left mr-3 text-lab-muted">Resistor symbol</legend>
+        <div class="flex rounded-lg border border-lab-line bg-lab-bg p-1">
+          <label class="relative cursor-pointer">
+            <input type="radio" name="resistor-style" value="iec" checked autocomplete="off" class="peer sr-only">
+            <span class="block rounded-md px-3 py-1.5 text-lab-muted peer-checked:bg-lab-signal peer-checked:font-semibold peer-checked:text-lab-bg peer-focus-visible:ring-2 peer-focus-visible:ring-lab-ink">IEC box</span>
+          </label>
+          <label class="relative cursor-pointer">
+            <input type="radio" name="resistor-style" value="us" autocomplete="off" class="peer sr-only">
+            <span class="block rounded-md px-3 py-1.5 text-lab-muted peer-checked:bg-lab-signal peer-checked:font-semibold peer-checked:text-lab-bg peer-focus-visible:ring-2 peer-focus-visible:ring-lab-ink">US zigzag</span>
+          </label>
+        </div>
+      </fieldset>
+    </div>
+
+    <div id="tabs" role="tablist" aria-label="Sections" class="mt-4 grid grid-cols-3 sm:flex sm:gap-2">
+      <button type="button" role="tab" id="tab-subcircuits" aria-controls="panel-subcircuits" aria-selected="true"
+        class="border-b-2 border-transparent px-1 py-2 text-xs text-lab-muted hover:text-lab-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal aria-selected:border-lab-signal aria-selected:font-semibold aria-selected:text-lab-signal sm:px-4 sm:text-base">Subcircuits</button>
+      <button type="button" role="tab" id="tab-puzzles" aria-controls="panel-puzzles" aria-selected="false" tabindex="-1"
+        class="border-b-2 border-transparent px-1 py-2 text-xs text-lab-muted hover:text-lab-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal aria-selected:border-lab-signal aria-selected:font-semibold aria-selected:text-lab-signal sm:px-4 sm:text-base">Troubleshooting puzzles</button>
+      <button type="button" role="tab" id="tab-cheatsheet" aria-controls="panel-cheatsheet" aria-selected="false" tabindex="-1"
+        class="border-b-2 border-transparent px-1 py-2 text-xs text-lab-muted hover:text-lab-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal aria-selected:border-lab-signal aria-selected:font-semibold aria-selected:text-lab-signal sm:px-4 sm:text-base">Block Thinking cheat sheet</button>
+    </div>
+  </div>
+</header>
+
+<!-- Each panel is hidden with the hidden attribute: don't put display classes (flex, grid) on the
+     panel itself. Keep each tab's script inside its own { } block so that names don't clash. -->
+<main class="mx-auto max-w-5xl px-4 py-6">
+
+<!-- ===== TAB 1: SUBCIRCUITS ===== -->
+<section id="panel-subcircuits" role="tabpanel" aria-labelledby="tab-subcircuits" tabindex="0">
+  <h2 class="text-lg font-semibold">Subcircuits</h2>
+  <p class="mt-1 text-lab-muted">Interactive building blocks are coming here. For now, a sample schematic:</p>
+  <figure class="mt-4 rounded-xl border border-lab-line bg-lab-card p-4">
+    <div id="sample-schematic"></div>
+    <figcaption class="mt-3 text-center text-sm text-lab-muted">Voltage divider: two equal resistors halve VIN.</figcaption>
+  </figure>
+</section>
+<script>
+{
+  document.getElementById('sample-schematic').innerHTML = sym.schematic({
+    label: 'Voltage divider: VIN, 12 V, feeds R1 in series with R2 to GND. VOUT, 6 V, is taken between them.',
+    width: 320, height: 300,
+    body: [
+      sym.supply({ ref: 'VIN', value: '12 V', x: 120, y: 60 }),
+      sym.resistor({ ref: 'R1', value: '10 kΩ', x: 120, y: 60, labelSide: 'left' }),
+      sym.wire([[120, 140], [120, 160]], 'middle'),
+      sym.wire([[120, 150], [220, 150]], 'vout'),
+      sym.junction(120, 150),
+      sym.netLabel({ ref: 'VOUT', value: '6 V', x: 220, y: 150 }),
+      sym.resistor({ ref: 'R2', value: '10 kΩ', x: 120, y: 160, labelSide: 'left' }),
+      sym.ground({ x: 120, y: 240 })
+    ]
+  });
+}
+</script>
+<!-- ===== END TAB 1 ===== -->
+
+<!-- ===== TAB 2: TROUBLESHOOTING PUZZLES ===== -->
+<section id="panel-puzzles" role="tabpanel" aria-labelledby="tab-puzzles" tabindex="0" hidden>
+  <h2 class="text-lg font-semibold">Troubleshooting puzzles</h2>
+  <p class="mt-1 text-lab-muted">Find-the-fault puzzles are coming here.</p>
+</section>
+<script>
+{
+}
+</script>
+<!-- ===== END TAB 2 ===== -->
+
+<!-- ===== TAB 3: BLOCK THINKING CHEAT SHEET ===== -->
+<section id="panel-cheatsheet" role="tabpanel" aria-labelledby="tab-cheatsheet" tabindex="0" hidden>
+  <h2 class="text-lg font-semibold">Block Thinking cheat sheet</h2>
+  <p class="mt-1 text-lab-muted">A table of common net labels and what to measure on them is coming here.</p>
+</section>
+<script>
+{
+}
+</script>
+<!-- ===== END TAB 3 ===== -->
+
+</main>
+
+<!-- ===== APP SHELL: tabs and resistor switch ===== -->
+<script>
+{
+  const tabs = [...document.querySelectorAll('#tabs [role="tab"]')];
+
+  function selectTab(selected) {
+    tabs.forEach(tab => {
+      const isSelected = tab === selected;
+      tab.setAttribute('aria-selected', isSelected);
+      tab.tabIndex = isSelected ? 0 : -1;
+      document.getElementById(tab.getAttribute('aria-controls')).hidden = !isSelected;
+    });
+  }
+
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => selectTab(tab));
+    tab.addEventListener('keydown', event => {
+      const target = {
+        ArrowRight: tabs[(i + 1) % tabs.length],
+        ArrowLeft: tabs[(i - 1 + tabs.length) % tabs.length],
+        Home: tabs[0],
+        End: tabs[tabs.length - 1]
+      }[event.key];
+      if (!target || event.ctrlKey || event.altKey || event.metaKey) return;
+      event.preventDefault();
+      selectTab(target);
+      target.focus();
+    });
+  });
+
+  // CSS does the rest: see "Resistor style" in the theme.
+  const resistorSwitch = document.getElementById('resistor-switch');
+  const savedStyle = store.get('resistor-style', 'iec', style => style === 'iec' || style === 'us');
+  document.documentElement.dataset.resistor = savedStyle;
+  resistorSwitch.querySelector(`[value="${savedStyle}"]`).checked = true;
+  resistorSwitch.addEventListener('change', event => {
+    document.documentElement.dataset.resistor = event.target.value;
+    store.set('resistor-style', event.target.value);
+  });
+}
+</script>
+</body>
+</html>
