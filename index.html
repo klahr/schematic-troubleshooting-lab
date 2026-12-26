@@ -65,6 +65,15 @@
   .schematic [data-closed="true"] .blade-open,
   .schematic [data-closed="false"] .blade-closed { display: none; }
 
+  /* What a part does while the power is on: data-state on the component, from its reading() in the sandbox. */
+  .schematic .glow { display: none; pointer-events: none; }
+  .schematic .lens { fill-opacity: .5; }
+  .schematic [data-state$="lit"] .glow { display: inline; opacity: var(--brightness, 1); }
+  .schematic [data-state$="lit"] .lens { fill-opacity: 1; }
+  .schematic .blown,
+  .schematic [data-state="blown"] .intact { display: none; }
+  .schematic [data-state="blown"] .blown { display: inline; }
+
   /* A part that is not fitted. */
   .schematic [data-removed] { opacity: .25; }
 
@@ -249,6 +258,8 @@
       '<rect class="line resistor-iec" x="20" y="-8" width="40" height="16"/>' +
       '<path class="line resistor-us" d="M20 0L23.3 -8L30 8L36.7 -8L43.3 8L50 -8L56.7 8L60 0"/>';
     const DIODE_SYMBOL = conductor('M0 0H30') + conductor('M50 0H80') + line('M30 -10V10L50 0ZM50 -10V10');
+    // Blown, its wire has a gap: see data-state in the theme.
+    const FUSE_WIRE = `<g class="intact">${conductor('M0 0H80')}</g><g class="blown">${line('M0 0H30L34 -4M80 0H50L46 4')}</g>`;
     const LED_COLORS = { Red: '#ef4444', Green: '#22c55e', Blue: '#3b82f6', Yellow: '#facc15', White: '#f8fafc' };
 
     // A transistor in a TO-92 case lying on its side, flat face up. pins: the letters from top to bottom.
@@ -342,18 +353,25 @@
         [23, 28, 33, 38, 43, 48, 53].map(x => body('copper', box(x, -11, 4, 22))).join(''))),
 
       fuse: part => twoTerminal(part, views(
-        conductor('M0 0H80') + '<rect class="line" x="20" y="-8" width="40" height="16"/>',
-        conductor('M0 0H80') + body('glass', box(24, -8, 32, 16)) + body('button', box(18, -9, 10, 18)) + body('button', box(52, -9, 10, 18)))),
+        FUSE_WIRE + '<rect class="line" x="20" y="-8" width="40" height="16"/>',
+        FUSE_WIRE + body('glass', box(24, -8, 32, 16)) + '<ellipse class="blown" cx="40" cy="0" rx="9" ry="6" fill="#0f172a" fill-opacity=".8"/>' + body('button', box(18, -9, 10, 18)) + body('button', box(52, -9, 10, 18)))),
 
       diode: part => twoTerminal(part, views(DIODE_SYMBOL,
         conductor('M0 0H22') + conductor('M58 0H80') + body('plastic', box(20, -8, 40, 16)) + `<path class="metal" d="${box(50, -8, 5, 16)}"/>`)),
 
       // value is a colour from LED_COLORS. Rendered from above, the flat edge is the cathode.
-      led: part => twoTerminal(part, views(
-        DIODE_SYMBOL + line('M39 -12L46 -20M41.5 -19L46 -20L46.5 -15.5M48 -12L55 -20M50.5 -19L55 -20L55.5 -15.5'),
-        conductor('M0 0H26') + conductor('M50 0H80') +
-        `<path d="M50 -9.8A14 14 0 1 0 50 9.8Z" fill="${LED_COLORS[part.value] ?? LED_COLORS.Red}" stroke="#e2e8f0" stroke-opacity=".5"/>` +
-        '<path class="shade" d="M50 -9.8A14 14 0 1 0 50 9.8Z"/><circle cx="35" cy="-5" r="3" fill="#ffffff" fill-opacity=".6"/>')),
+      // It lights up with data-state="lit" on its [data-ref] element, as bright as --brightness (0 to 1).
+      led: part => {
+        const color = LED_COLORS[part.value] ?? LED_COLORS.Red;
+        const glow = `<g class="glow" fill="${color}">${[[30, .12], [23, .18], [16, .3]].map(([r, opacity]) =>
+          `<circle cx="40" cy="0" r="${r}" fill-opacity="${opacity}"/>`).join('')}</g>`;
+        return twoTerminal(part, views(
+          glow + `<path class="glow" d="M30 -10V10L50 0Z" fill="${color}"/>` + DIODE_SYMBOL + line('M39 -12L46 -20M41.5 -19L46 -20L46.5 -15.5M48 -12L55 -20M50.5 -19L55 -20L55.5 -15.5'),
+          glow + conductor('M0 0H26') + conductor('M50 0H80') +
+          `<path class="lens" d="M50 -9.8A14 14 0 1 0 50 9.8Z" fill="${color}" stroke="#e2e8f0" stroke-opacity=".5"/>` +
+          '<path class="shade" d="M50 -9.8A14 14 0 1 0 50 9.8Z"/><circle cx="35" cy="-5" r="3" fill="#ffffff" fill-opacity=".6"/>' +
+          '<g class="glow" fill="#ffffff"><circle cx="38" cy="0" r="9" fill-opacity=".4"/><circle cx="38" cy="0" r="5" fill-opacity=".6"/></g>'));
+      },
       ledColors: Object.keys(LED_COLORS),
 
       // A single-pole, double-throw switch: data-closed="false" connects COM to A, and "true" to B.
@@ -1565,7 +1583,7 @@
           </svg>
         </div>
         <p class="mt-2 text-sm text-lab-muted">A hollow circle is a terminal with nothing connected. A dot joins wires; wires that cross without a dot are not connected. Keyboard: arrow keys move the selected component, <kbd>Enter</kbd> goes to its settings and <kbd>Escape</kbd> back, <kbd>R</kbd> rotates it, <kbd>Delete</kbd> removes it, and <kbd>Enter</kbd> on two terminals connects them.</p>
-        <p class="mt-2 text-sm text-lab-muted">With the power on, press a switch, or <kbd>Space</kbd> on it, to operate it. Net labels show their voltage. The readings are steady DC values, so a capacitor is fully charged and carries no current, and an inductor acts as a wire. A potentiometer is set to the middle. A MOSFET starts to turn on at 2 V between gate and source, and an NPN or PNP transistor at 0.7 V between base and emitter. The chip is a simple buffer: OUT is high when IN is high. The outputs of the op-amp and the 555 can reach their supply voltages. A blown fuse is replaced when the circuit changes.</p>
+        <p class="mt-2 text-sm text-lab-muted">With the power on, press a switch, or <kbd>Space</kbd> on it, to operate it. An LED lights up, brighter with more current, and a blown fuse shows a gap. Net labels show their voltage. The readings are steady DC values, so a capacitor is fully charged and carries no current, and an inductor acts as a wire. A potentiometer is set to the middle. A MOSFET starts to turn on at 2 V between gate and source, and an NPN or PNP transistor at 0.7 V between base and emitter. The chip is a simple buffer: OUT is high when IN is high. The outputs of the op-amp and the 555 can reach their supply voltages. A blown fuse is replaced when the circuit changes.</p>
       </div>
     </div>
   </div>
@@ -1948,6 +1966,7 @@
   const DIODE_DROP = 0.7, LED_DROP = { Blue: 3, White: 3 }, LED_DROP_OTHER = 2;   // volts when they conduct
   const BASE_DROP = 0.7, CURRENT_GAIN = 100;   // a bipolar transistor's base to emitter voltage, and its gain
   const OPEN_LOOP_GAIN = 1e5;       // of an op-amp
+  const LED_VISIBLE = 1e-5, LED_CLEAR = 1e-3, LED_FULL = 0.02;   // amperes when an LED can be seen, is clearly lit and has full brightness
   const RESET_LOW = 0.7;            // a 555 is held in reset below this voltage
   const CHIP_MINIMUM = 2;           // the supply voltage that a chip needs
   const CURRENT_LIMIT = 1;          // above this, the supply shuts down
@@ -2030,7 +2049,11 @@
       },
       branches() { return this.on ? [ohmic(key, anode, cathode, OHMS.diode, drop)] : []; },
       warning: () => '',
-      reading: () => circuit.currents.get(key) ? part.type === 'led' ? 'lit' : 'conducts' : part.type === 'led' ? 'dark' : 'does not conduct'
+      reading() {
+        const current = circuit.currents.get(key) ?? 0;
+        if (part.type !== 'led') return current ? 'conducts' : 'does not conduct';
+        return current < LED_VISIBLE ? 'dark' : current < LED_CLEAR ? 'dimly lit' : 'lit';
+      }
     };
   }
   // An NPN or PNP transistor. It always goes from off to on by way of partly on, which it needs to settle.
@@ -2292,12 +2315,25 @@
     return [result, ...devices.map(device => device.warning(circuit)).filter(Boolean)].join(' ');
   }
 
-  // Shows the flow, the faults and the voltages of the net labels, or removes them when the power is off.
+  // From 0.2 to 1. The eye sees ratios, so ten times the current is an equal step everywhere.
+  const brightness = current => Math.min(1, Math.max(0.2, 1 + 0.25 * Math.log10(current / LED_FULL)));
+
+  // Shows the flow, the states, the faults and the voltages of the net labels, or removes them when the power is off.
   function showPower() {
     const drawn = key => key.startsWith('wire') ? `[data-key="${key}"]` : `[data-key="${key}"] .component`;
     setFlow(canvas, '[data-flow]', null);
-    canvas.querySelectorAll('[data-fault], [data-powered]').forEach(el => { delete el.dataset.fault; delete el.dataset.powered; });
+    canvas.querySelectorAll('[data-fault], [data-powered], [data-state]').forEach(el => {
+      ['fault', 'powered', 'state'].forEach(name => { delete el.dataset[name]; });
+    });
     const works = circuit && !circuit.problem;
+    parts.forEach(part => {
+      const key = `part-${part.id}`, state = works ? circuit.devices.find(device => device.key === key)?.reading() : '';
+      canvas.querySelector(`[data-key="${key}"]`).setAttribute('aria-label', labelOf(part) + (state ? `, ${state}` : ''));
+      if (!state) return;
+      const drawing = canvas.querySelector(drawn(key));
+      drawing.dataset.state = state;
+      if (part.type === 'led') drawing.style.setProperty('--brightness', brightness(circuit.currents.get(key) ?? 0));
+    });
     if (works) {
       circuit.currents.forEach((current, key) => {
         const isChip = circuit.devices.some(device => device.key === key && device.state);
@@ -2331,9 +2367,10 @@
   const sample = type => ({ type, ref: types[type].ref ?? `${types[type].prefix}1`, dir: 'down' });
   const toPath = points => points.length ? 'M' + points.map(point => point.join(' ')).join('L') : '';
 
+  const labelOf = part => `${types[part.type].name} ${part.ref}${switchState(part) && `, ${switchState(part)}`}`;
   const partHtml = part => {
     const [x, y, width, height] = types[part.type].box(part);
-    const label = `${types[part.type].name} ${sym.esc(part.ref)}${switchState(part) && `, ${switchState(part)}`}`;
+    const label = sym.esc(labelOf(part));
     return `<g data-id="${part.id}" transform="translate(${part.x} ${part.y})">
       <g data-key="part-${part.id}" tabindex="0" role="button" aria-label="${label}">
         <rect class="grab" x="${x}" y="${y}" width="${width}" height="${height}" rx="6"/>${symbol(part)}</g>
