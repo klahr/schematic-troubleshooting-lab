@@ -1097,10 +1097,105 @@
 <!-- ===== TAB 3: BLOCK THINKING CHEAT SHEET ===== -->
 <section id="panel-cheatsheet" role="tabpanel" aria-labelledby="tab-cheatsheet" tabindex="0" hidden>
   <h2 class="text-lg font-semibold">Block Thinking cheat sheet</h2>
-  <p class="mt-1 text-lab-muted">A table of common net labels and what to measure on them is coming here.</p>
+  <p class="mt-1 text-lab-muted">Block thinking means splitting a schematic into subcircuits instead of reading it all at once. Then check each block in the same order: supply, ground, inputs, outputs.</p>
+  <ul class="mt-3 list-disc space-y-1 pl-5 text-sm">
+    <li><strong>Voltage:</strong> power on, meter on DC volts, black probe on <code>GND</code> unless the table says otherwise.</li>
+    <li><strong class="text-lab-suspect">Resistance and continuity:</strong> power off and capacitors discharged. Otherwise the reading is wrong and the meter can be damaged.</li>
+    <li><strong>Fast signals:</strong> a multimeter shows only an average. Use an oscilloscope to see the shape.</li>
+  </ul>
+  <table role="table" aria-label="Common net labels and what to measure on them" class="mt-4 block w-full text-left text-sm md:table md:border-collapse md:border md:border-lab-line md:bg-lab-card">
+    <thead role="rowgroup" class="sr-only md:not-sr-only md:table-header-group">
+      <tr role="row" class="text-lab-signal">
+        <th role="columnheader" scope="col" class="p-3">Label</th>
+        <th role="columnheader" scope="col" class="p-3">What it is</th>
+        <th role="columnheader" scope="col" class="p-3">Healthy measurement</th>
+        <th role="columnheader" scope="col" class="p-3">A wrong reading suggests</th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup" id="cheatsheet-rows" class="block space-y-3 md:table-row-group"></tbody>
+  </table>
 </section>
 <script>
 {
+  // how: meter mode or instrument, and the two points to measure between.
+  const rows = [
+    {
+      label: '<code>EN</code>',
+      what: 'Enable: an input that turns a chip, often a regulator, on or off.',
+      how: 'DC volts, <code>EN</code> to <code>GND</code>',
+      healthy: 'On the “on” side of the threshold in the datasheet. Many parts turn on when <code>EN</code> is high, some when it is low. The threshold also depends on the part.',
+      wrong: 'On the “off” side: the chip is being told to stay off. Check what drives <code>EN</code> and any pull-up, pull-down or divider. If <code>EN</code> is right but the output is dead, check the supply, the load and then the chip.'
+    },
+    {
+      label: '<code>FB</code>',
+      what: 'Feedback: an adjustable regulator senses its output here, usually through a voltage divider.',
+      how: 'DC volts, <code>FB</code> to <code>GND</code>',
+      healthy: 'Equal to the regulator’s reference voltage. It varies by part, often about 0.6 to 1.25 V, so check the datasheet.',
+      wrong: 'Too low with a low output: the regulator is off, overloaded or faulty. Too low with a high output: the upper divider resistor is open or the lower one is shorted. Correct <code>FB</code> but wrong output: check the divider values, and for an open lower resistor.'
+    },
+    {
+      label: '<code>VCC</code> / <code>VDD</code>',
+      what: 'Positive supply of a chip.',
+      how: 'DC volts, supply pin to <code>GND</code>, right at the chip',
+      healthy: 'Close to the voltage named in the schematic, often within 5%. The datasheet gives the exact limits.',
+      wrong: '0 V: the source is off, the path is open or the rail is shorted. Low: overload or a poor connection. With power off, measure resistance from the rail to <code>GND</code>: a steady value near 0 Ω suggests a short, but a large processor’s rail can normally be just a few ohms or less.'
+    },
+    {
+      label: '<code>GND</code> / <code>VSS</code>',
+      what: 'Ground: the 0 V reference and the return path for current. On some analog chips <code>VSS</code> is a negative supply instead.',
+      how: 'Power off: continuity, ground pin to the supply’s ground',
+      healthy: 'A beep and nearly 0 Ω, about the same as touching the probes together. With power on, DC millivolts between the same points should show only a few mV.',
+      wrong: 'No beep: a broken trace or solder joint, or a separate, isolated ground. Many millivolts with power on: current is flowing through a poor ground connection, which upsets every other reading.'
+    },
+    {
+      label: '<code>BST</code>',
+      what: 'Bootstrap: a small capacitor from <code>BST</code> to <code>SW</code> powers the driver of the upper MOSFET in a switching regulator.',
+      how: 'Oscilloscope, <code>BST</code> relative to <code>SW</code>',
+      healthy: 'A fairly steady voltage above <code>SW</code>, often about 5 V (check the datasheet). Probe both pins with the ground clips on <code>GND</code> and subtract the channels. Never put a ground clip on <code>SW</code>: it can short the circuit.',
+      wrong: 'Near 0 V between <code>BST</code> and <code>SW</code>: the capacitor is open or shorted, or nothing is charging it. The upper MOSFET then cannot turn on properly, so the output is low or missing.'
+    },
+    {
+      label: '<code>SW</code>',
+      what: 'Switch node: where a switching regulator’s MOSFETs meet the inductor.',
+      how: 'Oscilloscope, <code>SW</code> to <code>GND</code>',
+      healthy: 'In a step-down (buck) regulator: a square wave between about 0 V and <code>VIN</code>, at the datasheet’s frequency. Bursts with gaps can be normal at light load. A multimeter shows only the average, close to <code>VOUT</code>, so it cannot prove that the node is switching.',
+      wrong: 'Flat near 0 V: not switching, so check <code>VIN</code>, <code>EN</code> and <code>BST</code>, or shorted to <code>GND</code>. Flat at <code>VIN</code>: the upper MOSFET may be shorted. Turn the power off, because the load may be getting the full <code>VIN</code>.'
+    },
+    {
+      label: '<code>PWR_GOOD</code>',
+      what: 'Power good: an output that reports that a supply is within range. Often open-drain: it can only pull low, so it needs a pull-up resistor to go high.',
+      how: 'DC volts, <code>PWR_GOOD</code> to <code>GND</code>',
+      healthy: 'Usually high, close to the voltage its pull-up connects to, once the supply is up.',
+      wrong: 'Low: measure the supply it reports on first. If that is good, the pull-up may be missing, open or unpowered, or the line may be shorted to <code>GND</code>.'
+    },
+    {
+      label: '<code>I2C_SDA</code> / <code>SCL</code>',
+      what: 'Data and clock of an I2C bus. Both are open-drain and shared by several chips, so each line needs a pull-up resistor.',
+      how: 'DC volts, each line to <code>GND</code>; oscilloscope for activity',
+      healthy: 'Idle: both lines high, close to the pull-up voltage (often 1.8, 3.3 or 5 V). Active: the oscilloscope shows pulses down to nearly 0 V. A multimeter then shows a meaningless in-between average.',
+      wrong: 'Both low: the pull-ups are missing or unpowered. One stuck low: a chip is holding it down, its pull-up is open or it is shorted to <code>GND</code>. Slow, rounded rising edges: the pull-ups are too weak for the bus.'
+    },
+    {
+      label: '<code>RST#</code>',
+      what: 'Reset. The <code>#</code> means active low: a low level resets the chip. Also written <code>nRST</code> or with a line above the name.',
+      how: 'DC volts, <code>RST#</code> to <code>GND</code>',
+      healthy: 'High while running, close to the chip’s I/O supply. A short low pulse at power-up is normal, but it takes an oscilloscope to see it.',
+      wrong: 'Stuck low: the chip is held in reset. Check for a missing pull-up, a stuck button, a shorted capacitor, or a supervisor chip reporting a bad supply. Repeated low pulses on an oscilloscope: the chip keeps restarting, so check its supply and watchdog.'
+    }
+  ];
+
+  // On a phone each row is a card, so its cells repeat the column headings. The roles keep it a
+  // table for screen readers, which would otherwise lose it to display: block.
+  const cell = (heading, content) => `<td role="cell" class="block pt-2 align-top md:table-cell md:p-3">
+      <span aria-hidden="true" class="block text-xs text-lab-muted md:hidden">${heading}</span>${content}</td>`;
+
+  document.getElementById('cheatsheet-rows').innerHTML = rows.map(({ label, what, how, healthy, wrong }) => `
+    <tr role="row" class="block rounded-xl border border-lab-line bg-lab-card p-4 md:table-row md:rounded-none">
+      <th role="rowheader" scope="row" class="block align-top text-base font-semibold text-lab-signal md:table-cell md:whitespace-nowrap md:p-3 md:text-sm">${label}</th>
+      ${cell('What it is', what)}
+      ${cell('Healthy measurement', `<strong class="block text-lab-live">${how}</strong>${healthy}`)}
+      ${cell('A wrong reading suggests', wrong)}
+    </tr>`).join('');
 }
 </script>
 <!-- ===== END TAB 3 ===== -->
