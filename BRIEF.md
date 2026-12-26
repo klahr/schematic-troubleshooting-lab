@@ -1,0 +1,64 @@
+# Schematic Troubleshooting Lab
+A single-file, responsive web app in English that teaches beginners to read and troubleshoot circuit schematics by breaking them into subcircuits.
+
+## Users & purpose
+The main learner is a beginner who knows voltage, current, resistance and Ohm's law. They learn to read schematics and diagnose faults, one building block at a time.
+
+## Core features
+Three tabs. All schematics are crisp, labeled inline SVGs with standard symbols (`R1`, `C1`, `Q1`, `VIN`, `VOUT`, `GND`). An in-app switch changes the resistor symbol between IEC box (default) and US zigzag, and applies to every schematic.
+
+### 1. Subcircuits (interactive sandbox)
+1. Voltage divider
+2. Pull-up and pull-down resistors
+3. Decoupling capacitor
+4. RC low-pass filter
+5. Switching MOSFET (N-channel and P-channel)
+
+Each has an SVG schematic, short notes (*Function*, *Where it's found*, *Failure modes*) and one live interactive control, for example `R1`/`R2` sliders that calculate `VOUT`, a switch button for pull-up/down, or an `EN` toggle for the MOSFET. Current or signal flow is animated or highlighted on interaction.
+
+### 2. Troubleshooting puzzles (quiz)
+- 8–10 realistic scenarios based on the subcircuits
+- Each has an SVG schematic, a symptom or measurement (e.g. "VIN = 12V, VOUT = 0V, R2 to GND = 0.2 Ω. Likely fault?"), 4 multiple-choice options and a **Hint** button
+- One try per puzzle. A correct answer scores 1 point, or 0.5 if the hint was used. A wrong answer scores 0
+- On answer: immediate explanation, the faulty component highlighted on the SVG, and the score/progress bar updated
+- **Restart** and **Shuffle** buttons
+
+### 3. Block Thinking cheat sheet
+A compact table of common net labels and pins (`EN`, `FB`, `VCC`/`VDD`, `GND`/`VSS`, `BST`, `SW`, `PWR_GOOD`, `I2C_SDA`/`SCL`, `RST#`) with the expected troubleshooting measurements.
+
+## Data & storage
+- No backend. Content lives inside the file
+- The browser's `localStorage` keeps the resistor style and the quiz in progress (puzzle order, current puzzle, answers, hints used, score), so a reload resumes where the learner left off
+- **Restart** and **Shuffle** replace the saved quiz with a fresh one
+- If saved data is missing, unreadable or storage is blocked, the app starts fresh and still works
+
+## Platform & stack
+- One `index.html` with HTML, CSS and JavaScript, no build step
+- Tailwind loaded from its CDN. An internet connection is required, and this is the only external asset
+- Responsive layout
+- Dark lab theme: `#0f172a` background, `#1e293b` cards, cyan/green signal accents, red/amber fault highlights
+
+## Auth & accounts
+None. No login or user accounts.
+
+## Deployment & hosting
+GitHub Pages, serving `index.html` as a static site.
+
+## Out of scope
+Only user accounts and a backend.
+
+## How to run and check
+- Run: open `index.html` in a modern browser with an internet connection. There is nothing to install or build.
+- Deploy: publish the repository with GitHub Pages, with `index.html` at the root of the published branch.
+- There are no automated tests. Checks before finishing a change:
+  - No errors in the browser console (the Tailwind CDN's production warning is expected)
+  - All three tabs work at phone width (about 375 px) and at desktop width
+  - Every slider, button and toggle updates its schematic and values correctly
+  - Both resistor styles display correctly in every schematic
+  - Every puzzle's correct answer, explanation and highlighted component agree and are electrically sound
+  - Each puzzle accepts one answer, and using the hint halves its point
+  - A reload restores the resistor style and the quiz in progress, without allowing a second try or removing a used hint
+  - Restart and Shuffle reset the score and progress correctly
+
+## Open questions
+None.
