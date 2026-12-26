@@ -790,11 +790,306 @@
 
 <!-- ===== TAB 2: TROUBLESHOOTING PUZZLES ===== -->
 <section id="panel-puzzles" role="tabpanel" aria-labelledby="tab-puzzles" tabindex="0" hidden>
-  <h2 class="text-lg font-semibold">Troubleshooting puzzles</h2>
-  <p class="mt-1 text-lab-muted">Find-the-fault puzzles are coming here.</p>
+  <div id="quiz-top" class="flex scroll-mt-4 flex-wrap items-center justify-between gap-3">
+    <h2 class="text-lg font-semibold">Troubleshooting puzzles</h2>
+    <div class="flex gap-2">
+      <button type="button" id="quiz-restart" class="rounded-lg border border-lab-line bg-lab-card px-3 py-2 text-sm hover:text-lab-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal">Restart</button>
+      <button type="button" id="quiz-shuffle" class="rounded-lg border border-lab-line bg-lab-card px-3 py-2 text-sm hover:text-lab-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal">Shuffle</button>
+    </div>
+  </div>
+  <p class="mt-1 text-lab-muted">Each circuit has one fault. Find the one that fits every measurement. You get one try per puzzle: 1 point, or half a point if you use the hint.</p>
+  <p class="mt-1 text-sm text-lab-muted"><strong class="text-lab-ink">Open</strong> means broken, so no current gets through. <strong class="text-lab-ink">Shorted</strong> means connected straight through, close to 0 Ω.</p>
+  <div class="mt-4 flex justify-between gap-3 text-sm" aria-live="polite">
+    <span id="quiz-position"></span><span id="quiz-score" class="font-semibold text-lab-signal"></span>
+  </div>
+  <div id="quiz-progress" role="progressbar" aria-label="Puzzles answered" aria-valuemin="0" class="mt-2 h-2 overflow-hidden rounded-full border border-lab-line bg-lab-card">
+    <div class="h-full bg-lab-signal"></div>
+  </div>
+  <div id="quiz-content" class="mt-4"></div>
 </section>
 <script>
 {
+  // --- Puzzles ---
+  // The saved quiz refers to puzzles and options by id, so keep the ids when you edit or reorder.
+  // circuit: [name in circuits, its options]. Parts show their design values and nets their measured
+  // voltages, so the drawing never gives the fault away.
+  // measurements: { 'How it was measured': [[what, reading], ...] }.
+  // answer: the id of the right option. fault: the ref to highlight once the puzzle is answered.
+  const puzzles = [
+    {
+      id: 'battery-reads-zero', title: 'The battery that reads empty',
+      circuit: ['divider', { VOUT: '0 V' }],
+      symptom: 'A divider halves a 12 V battery voltage so that a chip can measure it. The battery is full, but the chip reports 0 V. For the tests below the chip is unplugged, so nothing else is connected to <code>VOUT</code>.',
+      measurements: {
+        'Power on, measured to GND': [['VIN', '12.0 V'], ['VOUT', '0.0 V']],
+        'Power off, battery disconnected': [['VOUT to GND', '0.2 Ω']]
+      },
+      options: { 'r1-open': 'R1 is open', 'r1-short': 'R1 is shorted', 'r2-short': 'R2 is shorted', 'r2-open': 'R2 is open' },
+      answer: 'r2-short', fault: 'R2',
+      hint: 'With the battery disconnected, only one part connects VOUT to GND. What should the meter show across it if it were healthy?',
+      explanation: 'With the battery disconnected, <code>R2</code> is the only path from <code>VOUT</code> to <code>GND</code>. It should read 10 kΩ, but reads 0.2 Ω: <code>R2</code> is shorted and ties <code>VOUT</code> to 0 V. An open <code>R1</code> would also give 0 V, but <code>R2</code> would still read 10 kΩ. With <code>R1</code> shorted or <code>R2</code> open, <code>VOUT</code> would be 12 V.'
+    },
+    {
+      id: 'battery-reads-double', title: 'The battery that reads double',
+      circuit: ['divider', { R1: '30 kΩ', VOUT: '6 V' }],
+      symptom: 'On a newly built board, a divider should turn 12 V into 3 V. It gives twice that. Nothing else is connected to <code>VOUT</code>.',
+      measurements: {
+        'Power on, voltages measured to GND': [['VIN', '12.0 V'], ['VOUT', '6.0 V'], ['Current from VIN into R1', '0.6 mA']]
+      },
+      options: { 'r1-10k': 'R1 is 10 kΩ instead of 30 kΩ', 'r2-30k': 'R2 is 30 kΩ instead of 10 kΩ', 'r1-short': 'R1 is shorted, close to 0 Ω', 'r2-open': 'R2 is open, so it passes no current' },
+      answer: 'r1-10k', fault: 'R1',
+      hint: 'The same current flows through both resistors. Use Ohm\'s law on each one: what is the voltage across it, divided by the current?',
+      explanation: 'Each resistor has 6 V across it and carries 0.6 mA, so each is 6 V / 0.6 mA = 10 kΩ. That is right for <code>R2</code> but not for <code>R1</code>, which should be 30 kΩ. A 30 kΩ <code>R2</code> would also give 6 V, but the current would be only 12 V / 60 kΩ = 0.2 mA. With <code>R1</code> shorted or <code>R2</code> open, <code>VOUT</code> would be 12 V.'
+    },
+    {
+      id: 'ghost-button', title: 'The button that presses itself',
+      circuit: ['pullUp', { IN: 'drifts', U1: 'random' }],
+      symptom: 'A device reacts as if someone keeps tapping its button, most often when a hand comes near. While the button <code>S1</code> is held down, it behaves.',
+      measurements: {
+        'Power on, measured to GND': [['VCC, S1 released or pressed', '3.3 V'], ['IN, S1 released', 'drifts, 0.2 to 1.6 V'], ['IN, S1 pressed', '0.0 V, steady']]
+      },
+      options: { 's1-closed': 'S1 is stuck closed', 's1-open': 'S1 is stuck open', 'r1-short': 'R1 is shorted', 'r1-open': 'R1 is open' },
+      answer: 'r1-open', fault: 'R1',
+      hint: 'Look at the two states separately. Which part sets the level of IN while S1 is pressed, and which part sets it while S1 is released?',
+      explanation: 'Pressing <code>S1</code> gives a steady 0 V, so the switch works. Released, <code>IN</code> should be pulled up to 3.3 V through <code>R1</code>. It drifts instead, so nothing is holding it: <code>R1</code> is open and the input floats. A stuck-closed <code>S1</code> would give 0 V all the time, and a stuck-open one would never give 0 V. With <code>R1</code> shorted, <code>IN</code> would be a steady 3.3 V when released, and pressing <code>S1</code> would short out <code>VCC</code>.'
+    },
+    {
+      id: 'always-pressed', title: 'The machine that will not stop',
+      circuit: ['pullDown', { IN: '3.3 V', U1: 'HIGH' }],
+      symptom: 'A machine runs while its button <code>S1</code> is pressed. Now it keeps running after the button is released.',
+      measurements: {
+        'Power on, S1 released, measured to GND': [['VCC', '3.3 V'], ['IN', '3.3 V']],
+        'Power off, S1 released, supply and U1 disconnected': [['IN to GND', '10 kΩ'], ['VCC to IN', '0.3 Ω']]
+      },
+      options: { 'r1-open': 'R1 is open', 's1-closed': 'S1 is stuck closed', 'r1-short': 'R1 is shorted', 's1-open': 'S1 is stuck open' },
+      answer: 's1-closed', fault: 'S1',
+      hint: 'Compare each resistance with what a healthy circuit would show between the same two points while the button is released.',
+      explanation: 'Between <code>VCC</code> and <code>IN</code> there is only <code>S1</code>. Released, it should give no reading, but it reads 0.3 Ω: its contacts are stuck closed and hold <code>IN</code> at 3.3 V. <code>R1</code> reads its normal 10 kΩ, so it is neither open nor shorted. A stuck-open <code>S1</code> would leave <code>IN</code> at 0 V.'
+    },
+    {
+      id: 'hot-supply', title: 'The board that will not start',
+      circuit: ['decoupling', { VDD: '0.16 V', U1: 'dead' }],
+      symptom: 'A board is dead and its supply is working hard. <code>RWIRE</code> is not a part: it stands for the resistance of the supply wiring. Removing the chip <code>U1</code> from the board changes none of the readings.',
+      measurements: {
+        'Power on, U1 removed, voltages measured to GND': [['VIN', '3.3 V'], ['VDD', '0.16 V'], ['Current from VIN', '1.57 A']],
+        'Power off, U1 removed, supply disconnected': [['VDD to GND', '0.1 Ω']]
+      },
+      options: { 'u1-short': 'U1 is shorted from VDD to GND', 'rwire-open': 'RWIRE is open: the supply wiring is broken', 'c1-short': 'C1 is shorted from VDD to GND', 'c1-open': 'C1 is open and stores no charge' },
+      answer: 'c1-short', fault: 'C1',
+      hint: 'A large current is getting from VIN to GND. Trace every route it could take, then cross out what is no longer on the board.',
+      explanation: 'With <code>U1</code> removed and the supply disconnected, only <code>C1</code> is left between <code>VDD</code> and <code>GND</code>. A capacitor should block a steady current, but this one reads 0.1 Ω: it is shorted. The current is 3.3 V / (2 Ω + 0.1 Ω) = 1.57 A, which leaves just 0.16 V at <code>VDD</code>. <code>U1</code> cannot be the cause, as the readings stay the same without it. With <code>RWIRE</code> open no current would flow, and with <code>C1</code> open <code>VDD</code> would be 3.3 V.'
+    },
+    {
+      id: 'random-resets', title: 'The chip that keeps resetting',
+      circuit: ['decoupling', { VDD: 'dips', U1: 'resets' }],
+      symptom: 'The chip <code>U1</code> resets at random when it is busy. It draws 0.5 A in bursts of 50 ns and needs at least 3.0 V at <code>VDD</code>. A multimeter shows a normal voltage, so an oscilloscope is used to see the fast changes. <code>RWIRE</code> stands for the resistance of the supply wiring.',
+      measurements: {
+        'Power on, measured to GND': [['VDD, U1 idle', '3.3 V'], ['VDD, lowest in a burst', '2.3 V'], ['VIN, during a burst', '3.3 V, steady']],
+        'Power off, supply disconnected': [['RWIRE, end to end', '2 Ω']]
+      },
+      options: { 'c1-open': 'C1 is open', 'vin-sags': 'VIN sags in each burst', 'rwire-high': 'RWIRE has risen to 20 Ω', 'c1-short': 'C1 is shorted' },
+      answer: 'c1-open', fault: 'C1',
+      hint: 'Work out how much voltage RWIRE drops if it has to carry the whole burst. Compare that with the dip, and ask where the current should come from.',
+      explanation: 'The dip is 3.3 V − 2.3 V = 1 V. That is exactly what <code>RWIRE</code> drops when the full burst comes through it: 0.5 A × 2 Ω = 1 V. So <code>C1</code> delivers nothing: it is open. A working <code>C1</code> would supply most of the burst and keep the dip to about 0.2 V. <code>VIN</code> stays steady and <code>RWIRE</code> measures its normal 2 Ω, so neither is at fault. A shorted <code>C1</code> would hold <code>VDD</code> near 0 V all the time.'
+    },
+    {
+      id: 'noisy-filter', title: 'The filter that filters nothing',
+      circuit: ['lowPass', { VOUT: '1 V' }],
+      symptom: 'This filter has a cutoff of about 1.6 kHz. It should shrink 10 kHz noise to about 0.16 V, but the noise comes straight through. Nothing else is connected to <code>VOUT</code>.',
+      measurements: {
+        'Power on, 10 kHz test signal, amplitude to GND': [['VIN', '1.0 V'], ['VOUT', '1.0 V']],
+        'Power off, signal source disconnected': [['VIN to VOUT', '1 kΩ']]
+      },
+      options: { 'r1-short': 'R1 is shorted', 'c1-open': 'C1 is open', 'r1-open': 'R1 is open', 'c1-short': 'C1 is shorted' },
+      answer: 'c1-open', fault: 'C1',
+      hint: 'Fast signals should lose most of their voltage across R1. That only happens if current flows through R1. Where should that current go next?',
+      explanation: 'The full 1 V reaches <code>VOUT</code>, so <code>R1</code> has no voltage across it and carries no current. At 10 kHz a working <code>C1</code> would draw current through <code>R1</code>, so <code>C1</code> is open. A shorted <code>R1</code> would also let the noise through, but <code>R1</code> measures its normal 1 kΩ. With <code>R1</code> open or <code>C1</code> shorted, <code>VOUT</code> would be 0 V.'
+    },
+    {
+      id: 'silent-sensor', title: 'The sensor that went silent',
+      circuit: ['lowPass', { VIN: '2 V', VOUT: '0 V' }],
+      symptom: 'A temperature sensor sends a steady 2 V through a filter that removes noise. Nothing arrives at the output. Nothing else is connected to <code>VOUT</code>.',
+      measurements: {
+        'Power on, steady voltage, measured to GND': [['VIN', '2.0 V'], ['VOUT', '0.0 V'], ['Current from VIN into R1', '0 mA']]
+      },
+      options: { 'c1-short': 'C1 is shorted', 'r1-short': 'R1 is shorted', 'c1-open': 'C1 is open', 'r1-open': 'R1 is open' },
+      answer: 'r1-open', fault: 'R1',
+      hint: 'There are 2 V across R1. What current does Ohm\'s law predict for a healthy 1 kΩ resistor, and what does the meter say?',
+      explanation: '<code>R1</code> has 2 V on one side and 0 V on the other. A healthy 1 kΩ resistor would then carry 2 V / 1 kΩ = 2 mA, but no current flows: <code>R1</code> is open. A shorted <code>C1</code> would also give 0 V, but with those 2 mA flowing through it. With <code>C1</code> open or <code>R1</code> shorted, the steady 2 V would reach <code>VOUT</code>.'
+    },
+    {
+      id: 'lamp-stays-on', title: 'The lamp that stays on',
+      circuit: ['lowSide', { LOAD: '120 Ω lamp' }],
+      symptom: 'A lamp is switched by an N-channel MOSFET. It stays fully lit even though <code>EN</code> is LOW.',
+      measurements: {
+        'Power on, EN LOW, voltages measured to GND': [['VIN', '12.0 V'], ['EN and GATE', '0.0 V'], ['Drain of Q1', '0.0 V'], ['Current through LOAD', '100 mA']]
+      },
+      options: { 'q1-short': 'Q1 is shorted from drain to source', 'q1-open': 'Q1 is open from drain to source', 'r1-open': 'R1 is open between GATE and GND', 'load-open': 'LOAD is open: the lamp has burned out' },
+      answer: 'q1-short', fault: 'Q1',
+      hint: 'Work out VGS, the gate voltage minus the source voltage. Should Q1 be on or off, and does the drain agree?',
+      explanation: 'The gate and the source are both at 0 V, so VGS is 0 V and <code>Q1</code> should be off. Yet the full 12 V / 120 Ω = 100 mA flows and the drain is at 0 V: <code>Q1</code> conducts without being told to, so it is shorted from drain to source. If <code>R1</code> were open, <code>EN</code> would still hold the gate at 0 V and keep a healthy <code>Q1</code> off. An open <code>Q1</code> or an open <code>LOAD</code> would stop the current.'
+    },
+    {
+      id: 'module-stays-off', title: 'The module that never wakes up',
+      circuit: ['highSide', { EN: '5 V', GATE: '12 V' }],
+      symptom: 'A P-channel MOSFET switches the power to a radio module (<code>LOAD</code>). <code>EN</code> is HIGH, but the module stays off.',
+      measurements: {
+        'Power on, EN HIGH, measured to GND': [['VIN and source of Q1', '12.0 V'], ['EN, at the gate of Q2', '5.0 V'], ['GATE', '12.0 V'], ['Drain of Q1', '0.0 V']]
+      },
+      options: { 'q1-open': 'Q1 is open from drain to source', 'r1-open': 'R1 is open between VIN and GATE', 'q2-open': 'Q2 is open from drain to source', 'q2-short': 'Q2 is shorted from drain to source' },
+      answer: 'q2-open', fault: 'Q2',
+      hint: 'Follow the signal one step at a time, from EN to Q2 to GATE to Q1. Where is the first voltage that is not what it should be?',
+      explanation: '<code>EN</code> puts 5 V on the gate of <code>Q2</code>, which should turn it on and pull <code>GATE</code> down to 0 V. <code>GATE</code> stays at 12 V, so <code>Q2</code> does not conduct: it is open. <code>Q1</code> then has a VGS of 12 V − 12 V = 0 V and is right to stay off. If only <code>Q1</code> or <code>R1</code> were open, <code>Q2</code> would still pull <code>GATE</code> to 0 V. A shorted <code>Q2</code> would hold it there all the time.'
+    }
+  ];
+  const byId = Object.fromEntries(puzzles.map(puzzle => [puzzle.id, puzzle]));
+
+  // --- State ---
+  // { order: [id], current: id or FINAL, answers: { id: option id }, hints: [id], score }
+  const FINAL = 'final';
+  const fresh = order => ({ order, current: order[0], answers: {}, hints: [], score: 0 });
+  const points = ({ answers, hints }, id) => answers[id] !== byId[id].answer ? 0 : hints.includes(id) ? 0.5 : 1;
+  const total = quiz => quiz.order.reduce((sum, id) => sum + points(quiz, id), 0);
+
+  // Puzzles are answered in order, so exactly those before the current one, and perhaps the current
+  // one, have an answer. If this throws on malformed data, store.get() treats that as invalid.
+  function isValidQuiz({ order, current, answers, hints, score }) {
+    if (order.length !== puzzles.length || !puzzles.every(({ id }) => order.includes(id))) return false;
+    const position = current === FINAL ? order.length : order.indexOf(current);
+    const answered = Object.keys(answers);
+    return position >= 0 &&
+      order.slice(0, position).every(id => answered.includes(id)) &&
+      answered.every(id => order.slice(0, position + 1).includes(id) && Object.hasOwn(byId[id].options, answers[id])) &&
+      Array.isArray(hints) && new Set(hints).size === hints.length &&
+      hints.every(id => order.slice(0, position + 1).includes(id)) &&
+      score === total({ order, answers, hints });
+  }
+
+  let quiz = store.get('quiz', null, isValidQuiz) ?? fresh(puzzles.map(({ id }) => id));
+
+  // --- Page ---
+  const element = id => document.getElementById(`quiz-${id}`);
+  const content = element('content');
+  const button = 'rounded-lg border px-4 py-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-ink';
+  const primary = `${button} border-lab-signal bg-lab-signal font-semibold text-lab-bg`;
+
+  function optionHtml(puzzle, [id, text]) {
+    const chosen = quiz.answers[puzzle.id];
+    const base = 'flex w-full flex-wrap items-center justify-between gap-x-3 rounded-lg border px-3 py-2 text-left text-sm';
+    if (!chosen) {
+      return `<button type="button" data-option="${id}" class="${base} border-lab-line bg-lab-bg hover:border-lab-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal">${text}</button>`;
+    }
+    const right = id === puzzle.answer;
+    const mark = right ? (id === chosen ? '✓ Your answer: correct' : '✓ Correct answer') : id === chosen ? '✗ Your answer: wrong' : '';
+    const look = right ? 'border-lab-live bg-lab-live/10' : id === chosen ? 'border-lab-fault bg-lab-fault/10' : 'border-lab-line text-lab-muted';
+    return `<button type="button" disabled class="${base} ${look}"><span>${text}</span>${mark &&
+      `<strong class="${right ? 'text-lab-live' : 'text-lab-fault'}">${mark}</strong>`}</button>`;
+  }
+
+  function resultHtml(puzzle) {
+    const earned = points(quiz, puzzle.id);
+    const last = quiz.order.at(-1) === puzzle.id;
+    return `<div class="rounded-lg border border-lab-line bg-lab-bg p-3 text-sm">
+        <h4 data-focus="result" tabindex="-1" class="font-semibold outline-none ${earned ? 'text-lab-live' : 'text-lab-fault'}">${earned ? '✓ Correct' : '✗ Not quite'}: ${earned} ${earned === 1 ? 'point' : 'points'}${earned === 0.5 ? ' (hint used)' : ''}</h4>
+        <p class="mt-1"><strong>Faulty component: <span class="text-lab-fault">${puzzle.fault}</span></strong>, marked in red in the schematic.</p>
+        <p class="mt-2">${puzzle.explanation}</p>
+      </div>
+      <button type="button" data-action="next" class="${primary}">${last ? 'See final score' : 'Next puzzle'}</button>`;
+  }
+
+  function puzzleHtml(puzzle) {
+    const answered = puzzle.id in quiz.answers;
+    const hinted = quiz.hints.includes(puzzle.id);
+    return `<article aria-labelledby="quiz-title">
+      <h3 id="quiz-title" data-focus="title" tabindex="-1" class="text-xl font-semibold outline-none">${puzzle.title}</h3>
+      <p class="mt-1 max-w-3xl">${puzzle.symptom}</p>
+      <div class="mt-4 grid items-start gap-4 md:grid-cols-2">
+        <div class="rounded-xl border border-lab-line bg-lab-card p-4">
+          <div data-part="schematic"></div>
+          <p class="mt-3 text-xs text-lab-muted">Parts show the values they should have. Voltages are as measured.</p>
+        </div>
+        <div class="min-w-0 space-y-4 rounded-xl border border-lab-line bg-lab-card p-4">
+          ${Object.entries(puzzle.measurements).map(([how, readings]) => `
+          <section class="text-sm">
+            <h4 class="text-lab-muted">${how}</h4>
+            <dl class="mt-1 space-y-1">${readings.map(([what, reading]) =>
+              `<div class="flex justify-between gap-3 rounded-lg bg-lab-bg px-3 py-1.5"><dt>${what}</dt><dd class="text-right font-semibold text-lab-signal">${reading}</dd></div>`).join('')}</dl>
+          </section>`).join('')}
+          <div role="group" aria-labelledby="quiz-question" class="space-y-2">
+            <h4 id="quiz-question" class="font-semibold">Which fault fits all the evidence?</h4>
+            ${Object.entries(puzzle.options).map(option => optionHtml(puzzle, option)).join('')}
+          </div>
+          ${hinted ? `<p data-focus="hint" tabindex="-1" class="rounded-lg border border-lab-suspect/50 p-3 text-sm outline-none"><strong class="text-lab-suspect">Hint:</strong> ${puzzle.hint}</p>`
+            : answered ? '' : `<button type="button" data-action="hint" class="${button} border-lab-suspect/50 text-lab-suspect">Hint (a correct answer then gives 0.5)</button>`}
+          ${answered ? resultHtml(puzzle) : ''}
+        </div>
+      </div>
+    </article>`;
+  }
+
+  const finalHtml = () => `<article class="rounded-xl border border-lab-line bg-lab-card p-4">
+      <h3 data-focus="title" tabindex="-1" class="text-xl font-semibold outline-none">Final score: <span class="text-lab-signal">${quiz.score} of ${puzzles.length}</span></h3>
+      <p class="mt-1 text-lab-muted">Restart gives you the same order again. Shuffle gives you a new one.</p>
+      <ol class="mt-4 space-y-2 text-sm">${quiz.order.map(id => {
+        const { title, options, answer } = byId[id];
+        const earned = points(quiz, id);
+        return `<li class="flex justify-between gap-3 rounded-lg bg-lab-bg px-3 py-2">
+          <span>${title}<span class="block text-lab-muted">${options[answer]}</span></span>
+          <strong class="shrink-0 ${earned ? 'text-lab-live' : 'text-lab-fault'}">${earned ? '✓' : '✗'} ${earned}${earned === 0.5 ? ' (hint)' : ''}</strong>
+        </li>`;
+      }).join('')}</ol>
+    </article>`;
+
+  function render() {
+    const { order, current, answers, score } = quiz;
+    const done = Object.keys(answers).length;
+    const progress = element('progress');
+    element('position').textContent = current === FINAL ? 'All puzzles answered' : `Puzzle ${order.indexOf(current) + 1} of ${order.length}`;
+    element('score').textContent = `Score: ${score}`;
+    progress.setAttribute('aria-valuemax', order.length);
+    progress.setAttribute('aria-valuenow', done);
+    progress.firstElementChild.style.width = `${100 * done / order.length}%`;
+
+    if (current === FINAL) { content.innerHTML = finalHtml(); return; }
+    const puzzle = byId[current];
+    const [circuit, options] = puzzle.circuit;
+    content.innerHTML = puzzleHtml(puzzle);
+    const schematic = content.querySelector('[data-part="schematic"]');
+    schematic.innerHTML = circuits[circuit](options);
+    if (current in answers) setFault(schematic, puzzle.fault);
+  }
+
+  // Every change goes through here. Rendering replaces the clicked button, so the focus moves on.
+  function update(changes, focus) {
+    quiz = { ...quiz, ...changes };
+    quiz.score = total(quiz);
+    store.set('quiz', quiz);
+    render();
+    if (focus) content.querySelector(`[data-focus="${focus}"]`).focus({ preventScroll: focus === 'title' });
+    if (focus === 'title') element('top').scrollIntoView();
+  }
+
+  content.addEventListener('click', event => {
+    const { option, action } = event.target.closest('button')?.dataset ?? {};
+    const { order, current, answers, hints } = quiz;
+    if (option && !(current in answers)) update({ answers: { ...answers, [current]: option } }, 'result');
+    if (action === 'hint' && !(current in answers)) update({ hints: [...hints, current] }, 'hint');
+    if (action === 'next') update({ current: order[order.indexOf(current) + 1] ?? FINAL }, 'title');
+  });
+
+  element('restart').addEventListener('click', () => update(fresh(quiz.order)));
+  element('shuffle').addEventListener('click', () => {
+    const order = [...quiz.order];
+    do {
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+    } while (order.every((id, i) => id === quiz.order[i]));
+    update(fresh(order));
+  });
+
+  render();
 }
 </script>
 <!-- ===== END TAB 2 ===== -->
