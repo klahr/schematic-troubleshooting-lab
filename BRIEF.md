@@ -30,12 +30,12 @@ Each has an SVG schematic, short notes (*Function*, *Where it's found*, *Failure
 A compact table of common net labels and pins (`EN`, `FB`, `VCC`/`VDD`, `GND`/`VSS`, `BST`, `SW`, `PWR_GOOD`, `I2C_SDA`/`SCL`, `RST#`) with the expected troubleshooting measurements.
 
 ### 4. Sandbox
-- A list of component types: resistor, capacitor, switch, N-channel and P-channel MOSFET, supply, ground, net label and chip
-- Components are dragged from the list and dropped on a canvas, where they snap to a grid. They can be moved, rotated (two-terminal parts), wired terminal to terminal, and deleted
-- The selected component can be configured: every component's name, the value of a resistor, capacitor or supply, the part number of a MOSFET or chip, and whether a switch is open or closed. Parts need unique names; supplies, grounds and net labels may share one, because the same name means the same net
+- A list of component types: resistor, potentiometer, capacitor, electrolytic capacitor, inductor, diode, LED, fuse, switch, changeover switch, NPN and PNP transistor, N-channel and P-channel MOSFET, supply, ground, net label, chip, op-amp and 555 timer
+- Components are dragged from the list and dropped on a canvas, where they snap to a grid. They can be moved, rotated (two-terminal parts and the potentiometer; those whose ends differ turn all four ways), wired terminal to terminal, and deleted
+- The selected component can be configured: every component's name, the value of a resistor, potentiometer, capacitor, inductor, fuse or supply, the part number of a diode, transistor or chip, the colour of an LED, and the position of a switch. Parts need unique names; supplies, grounds and net labels may share one, because the same name means the same net
 - **Power on** shows the steady DC state of the drawn circuit: flow animated on wires and components, the voltage at each net label, and the voltages and current of the selected component or wire. It follows changes to the drawing while the power is on
-- It uses the configured values and names: symbols with the same name are one net, and every ground is 0 V. While the power is on, pressing a switch opens or closes it. MOSFETs turn on at a 2 V gate threshold and have a body diode, capacitors are fully charged, and the chip is a simple buffer (`OUT` follows `IN`). Changes over time are not simulated
-- A short circuit shuts the supply down and highlights its path in red. A floating gate or chip input gives a warning
+- It uses the configured values and names: symbols with the same name are one net, and every ground is 0 V. While the power is on, pressing a switch operates it. MOSFETs turn on at a 2 V gate threshold and have a body diode, capacitors are fully charged, and the chip is a simple buffer (`OUT` follows `IN`). Inductors are wires, and a potentiometer is set to the middle. Diodes drop 0.7 V, and LEDs 2 V or 3 V by colour. NPN and PNP transistors have a gain of 100. The outputs of the op-amp and the 555 reach their supplies. A 555 that oscillates has no steady state, which is explained. Changes over time are not simulated
+- A short circuit shuts the supply down and highlights its path in red. A fuse rated up to 1 A blows before the supply shuts down, and is replaced when the circuit changes. A floating gate or chip input gives a warning
 - Each component type has a details page (`#component-<type>`): how to read its symbol, where it's used, how to test it and its failure modes. It shows the symbol and the rendered component side by side
 
 ## Data & storage

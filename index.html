@@ -53,6 +53,11 @@
   .schematic .body-button { fill: #b8bec8; }
   .schematic .body-cap { fill: #475569; stroke: #0f172a; }
   .schematic .body-wire { fill: #4f46e5; }
+  .schematic .body-trimmer { fill: #2563eb; }
+  .schematic .body-brass { fill: #d4a63a; }
+  .schematic .body-can { fill: #1e3a8a; stroke: #64748b; }
+  .schematic .body-copper { fill: #c46a2b; }
+  .schematic .body-glass { fill: #bae6fd; fill-opacity: .35; stroke: #94a3b8; }
   .schematic .metal { fill: #cbd5e1; }
   .schematic .print { fill: #e2e8f0; font-weight: 600; font-size: 9px; }
 
@@ -176,7 +181,15 @@
   // CSS shows the chosen one. Keep width at about 320 so that labels stay readable on a phone.
   //
   // Terminals, relative to the x and y you pass:
-  //   resistor, capacitor, switch   (0,0) and 80 further down, or right with dir: 'right'
+  //   resistor, capacitor, switch, inductor, fuse
+  //                                 (0,0) and 80 further down, or right with dir: 'right'
+  //   electrolytic, diode, led      the same, + or anode first. dir: 'up' or 'left' swaps the two ends
+  //   potentiometer                 the same, and the wiper 40 to the side of the middle: left with
+  //                                 'down', right with 'up', below with 'right' and above with 'left'
+  //   changeover                    COM (0,0), A (80,-20), B (80,20)
+  //   npn                           base (0,0), collector (60,-40), emitter (60,40)
+  //   pnp                           base (0,0), emitter (60,-40), collector (60,40)
+  //   opamp                         IN- (0,-20), IN+ (0,20), OUT (120,0), V+ (60,-40), V- (60,40)
   //   nmos                          gate (0,0), drain (60,-40), source (60,40)
   //   pmos                          gate (0,0), source (60,-40), drain (60,40)
   //   ground, supply, netLabel      (0,0)
@@ -215,19 +228,40 @@
         .map(([x, color]) => `<rect x="${x}" y="-7" width="3.5" height="14" fill="${color}"/>`).join('');
     }
 
-    // Drawn left to right and rotated when vertical; the labels are never rotated.
-    function twoTerminal({ ref, value, x, y, dir = 'down', labelSide = 'right' }, art, attrs) {
+    // Drawn left to right and turned by dir; the labels are never rotated. With a tap, a third terminal
+    // at (40,40) before turning, the label on that side moves out of its way.
+    const TURNS = { right: '', down: 'rotate(90)', left: 'translate(80 0) rotate(180)', up: 'translate(0 80) rotate(-90)' };
+    function twoTerminal({ ref, value, x, y, dir = 'down', labelSide = 'right' }, art, attrs, tap = false) {
       const left = labelSide === 'left';
-      const labels = dir === 'right'
-        ? text('ref', 40, -25, ref, 'middle') + text('value', 40, 34, value, 'middle')
+      const labels = dir === 'right' || dir === 'left'
+        ? (tap && dir === 'left' ? text('ref', 48, -25, ref) : text('ref', 40, -25, ref, 'middle')) +
+          (tap && dir === 'right' ? text('value', 48, 34, value) : text('value', 40, 34, value, 'middle'))
+        : tap && dir === 'up' ? text('ref', 27, 28, ref) + text('value', 27, 62, value)
         : text('ref', left ? -27 : 27, value ? 36 : 45, ref, left ? 'end' : 'start') +
           text('value', left ? -27 : 27, 53, value, left ? 'end' : 'start');
-      const turn = dir === 'right' ? '' : ' transform="rotate(90)"';
-      return component(ref, x, y, `<g${turn}>${halo(12, -20, 56, 40)}${art}</g>${labels}`, attrs);
+      return component(ref, x, y, `<g transform="${TURNS[dir]}">${halo(12, -20, 56, 40)}${art}</g>${labels}`, attrs);
     }
 
+    // A lead with its own current, where one flow for the whole component is not enough.
+    const leg = (n, d) => `<g data-leg="${n}">${conductor(d)}</g>`;
+
+    const RESISTOR_BODY =
+      '<rect class="line resistor-iec" x="20" y="-8" width="40" height="16"/>' +
+      '<path class="line resistor-us" d="M20 0L23.3 -8L30 8L36.7 -8L43.3 8L50 -8L56.7 8L60 0"/>';
+    const DIODE_SYMBOL = conductor('M0 0H30') + conductor('M50 0H80') + line('M30 -10V10L50 0ZM50 -10V10');
+    const LED_COLORS = { Red: '#ef4444', Green: '#22c55e', Blue: '#3b82f6', Yellow: '#facc15', White: '#f8fafc' };
+
+    // A transistor in a TO-92 case lying on its side, flat face up. pins: the letters from top to bottom.
+    const to92 = (pins, mark) =>
+      line('M0 0H36') + conductor('M60 -40V-28H24V-11H36') + conductor('M36 11H24V28H60V40') +
+      body('plastic', 'M36 -18H64Q69 -18 69 -13V13Q69 18 64 18H36Z') +
+      [...pins].map((pin, i) => text('print', 39, -8 + 11 * i, pin)).join('') + text('print', 66, 3, mark, 'end');
+    const transistor = ({ ref, value, x, y }, symbol, part) => component(ref, x, y,
+      halo(18, -44, 50, 88) + views(symbol, part) +
+      text('ref', 75, value ? -4 : 5, ref) + text('value', 75, 13, value));
+
     // Both types share one drawing: the source, tied to the body, is at the bottom (N) or top (P).
-    function mosfet({ ref, value, x, y }, isP) {
+    function mosfet(part, isP) {
       const s = isP ? -1 : 1;
       const symbol =
         line('M0 0H28M28 -16V16') +                              // gate
@@ -237,16 +271,15 @@
         `<path class="solid" d="${isP ? 'M54 0L44 -5V5Z' : 'M38 0L48 -5V5Z'}"/>` +
         text('pin', 6, -6, 'G') +
         text('pin', 54, -31 * s + 4, 'D', 'end') + text('pin', 54, 31 * s + 4, 'S', 'end');
-      // A TO-92 case lying on its side, flat face up. Both pin orders exist: D-G-S and S-G-D.
-      const part =
-        line('M0 0H36') + conductor('M60 -40V-28H24V-11H36') + conductor('M36 11H24V28H60V40') +
-        body('plastic', 'M36 -18H64Q69 -18 69 -13V13Q69 18 64 18H36Z') +
-        text('print', 39, -8, isP ? 'S' : 'D') + text('print', 39, 3, 'G') + text('print', 39, 14, isP ? 'D' : 'S') +
-        text('print', 66, 3, isP ? 'P' : 'N', 'end');
-      return component(ref, x, y,
-        halo(18, -44, 50, 88) + views(symbol, part) +
-        text('ref', 75, value ? -4 : 5, ref) + text('value', 75, 13, value));
+      return transistor(part, symbol, to92(isP ? 'SGD' : 'DGS', isP ? 'P' : 'N'));   // both pin orders exist
     }
+
+    // The emitter is at the bottom (NPN) or top (PNP), and has the arrow.
+    const bipolar = (part, isP) => transistor(part,
+      line('M0 0H30M30 -16V16') + conductor('M60 -40V-24L30 -8') + conductor('M30 8L60 24V40') +
+      `<path class="solid" d="${isP ? 'M34 -10.1L44.9 -10.8L40.7 -18.8Z' : 'M54 20.8L43.1 20.1L47.3 12.1Z'}"/>` +
+      text('pin', 6, -6, 'B') + text('pin', 54, -27, isP ? 'E' : 'C', 'end') + text('pin', 54, 35, isP ? 'C' : 'E', 'end'),
+      to92(isP ? 'EBC' : 'CBE', isP ? 'PNP' : 'NPN'));
 
     return {
       esc,
@@ -267,9 +300,7 @@
       // Two-terminal parts take { ref, value, x, y, dir: 'down' | 'right', labelSide: 'right' | 'left' }.
       // wiring: true is a resistance that stands for a wire, so it is rendered as one.
       resistor: part => twoTerminal(part, views(
-        conductor('M0 0H20') + conductor('M60 0H80') +
-        '<rect class="line resistor-iec" x="20" y="-8" width="40" height="16"/>' +
-        '<path class="line resistor-us" d="M20 0L23.3 -8L30 8L36.7 -8L43.3 8L50 -8L56.7 8L60 0"/>',
+        conductor('M0 0H20') + conductor('M60 0H80') + RESISTOR_BODY,
         part.wiring ? conductor('M0 0H80') + body('wire', 'M12 -4H68V4H12Z')
           : conductor('M0 0H20') + conductor('M60 0H80') +
             `<path class="body-resistor" d="${RESISTOR}"/><g class="bands">${bands(part.value)}</g><path class="shade" d="${RESISTOR}"/>`)),
@@ -293,8 +324,69 @@
         '<g class="blade-closed"><circle class="body-cap" cx="40" cy="0" r="12"/><circle cx="40" cy="0" r="8" fill="var(--lab-live)"/></g>'),
         ` data-closed="${Boolean(part.closed)}"`),
 
+      potentiometer: part => twoTerminal(part, views(
+        leg(0, 'M0 0H20') + leg(1, 'M60 0H80') + leg(2, 'M40 40V12') + RESISTOR_BODY + '<path class="solid" d="M40 9L35 19H45Z"/>',
+        leg(0, 'M0 0H20') + leg(1, 'M60 0H80') + leg(2, 'M40 40V18') + body('trimmer', box(20, -18, 40, 36)) +
+        body('brass', 'M30 0A10 10 0 0 1 50 0A10 10 0 0 1 30 0Z') + '<path d="M34 -6L46 6" stroke="#0f172a" stroke-width="3"/>'), '', true),
+
+      // The curved plate is the negative side. Rendered from above, the light edge of the can is.
+      electrolytic: part => twoTerminal(part, views(
+        conductor('M0 0H36') + conductor('M44 0H80') + line('M36 -14V14M49 -14Q39 0 49 14M24 -10H32M28 -14V-6'),
+        conductor('M0 0H26') + conductor('M54 0H80') + body('can', 'M23 0A17 17 0 0 1 57 0A17 17 0 0 1 23 0Z') +
+        '<path class="metal" d="M50 -13.7A17 17 0 0 1 50 13.7Z"/><path d="M53.5 -3V3" stroke="#0f172a" stroke-width="2"/>' +
+        '<circle cx="38" cy="0" r="10" fill="#94a3b8"/><path d="M31 0H45M38 -7V7" stroke="#475569"/>')),
+
+      inductor: part => twoTerminal(part, views(
+        conductor('M0 0H20A5 5 0 0 1 30 0A5 5 0 0 1 40 0A5 5 0 0 1 50 0A5 5 0 0 1 60 0H80'),
+        conductor('M0 0H20') + conductor('M60 0H80') + body('plastic', box(18, -8, 44, 16)) +
+        [23, 28, 33, 38, 43, 48, 53].map(x => body('copper', box(x, -11, 4, 22))).join(''))),
+
+      fuse: part => twoTerminal(part, views(
+        conductor('M0 0H80') + '<rect class="line" x="20" y="-8" width="40" height="16"/>',
+        conductor('M0 0H80') + body('glass', box(24, -8, 32, 16)) + body('button', box(18, -9, 10, 18)) + body('button', box(52, -9, 10, 18)))),
+
+      diode: part => twoTerminal(part, views(DIODE_SYMBOL,
+        conductor('M0 0H22') + conductor('M58 0H80') + body('plastic', box(20, -8, 40, 16)) + `<path class="metal" d="${box(50, -8, 5, 16)}"/>`)),
+
+      // value is a colour from LED_COLORS. Rendered from above, the flat edge is the cathode.
+      led: part => twoTerminal(part, views(
+        DIODE_SYMBOL + line('M39 -12L46 -20M41.5 -19L46 -20L46.5 -15.5M48 -12L55 -20M50.5 -19L55 -20L55.5 -15.5'),
+        conductor('M0 0H26') + conductor('M50 0H80') +
+        `<path d="M50 -9.8A14 14 0 1 0 50 9.8Z" fill="${LED_COLORS[part.value] ?? LED_COLORS.Red}" stroke="#e2e8f0" stroke-opacity=".5"/>` +
+        '<path class="shade" d="M50 -9.8A14 14 0 1 0 50 9.8Z"/><circle cx="35" cy="-5" r="3" fill="#ffffff" fill-opacity=".6"/>')),
+      ledColors: Object.keys(LED_COLORS),
+
+      // A single-pole, double-throw switch: data-closed="false" connects COM to A, and "true" to B.
+      changeover: ({ ref, x, y, closed }) => {
+        // Only the connected throw carries current.
+        const leads = (com, throws) => {
+          const a = `M${throws} -20H80`, b = `M${throws} 20H80`;
+          return conductor(`M0 0H${com}`) + `<g class="blade-open">${conductor(a) + line(b)}</g><g class="blade-closed">${line(a) + conductor(b)}</g>`;
+        };
+        return component(ref, x, y, halo(12, -28, 56, 56) + views(
+          leads(22, 58) + `<g class="blade-open">${conductor('M22 0L55 -18')}</g><g class="blade-closed">${conductor('M22 0L55 18')}</g>` +
+          [[22, 0], [58, -20], [58, 20]].map(([x, y]) => `<circle class="contact" cx="${x}" cy="${y}" r="3.5"/>`).join(''),
+          leads(26, 54) + body('button', box(24, -28, 32, 56)) + `<path class="body-cap" d="${box(33, -20, 14, 40)}"/>` +
+          `<g class="blade-open">${body('plastic', box(34, -19, 12, 18))}</g><g class="blade-closed">${body('plastic', box(34, 1, 12, 18))}</g>`) +
+          text('pin', 20, -7, 'COM', 'end') + text('pin', 72, -26, 'A', 'middle') + text('pin', 72, 34, 'B', 'middle') +
+          text('ref', 40, -34, ref, 'middle'), ` data-closed="${Boolean(closed)}"`);
+      },
+
       nmos: part => mosfet(part, false),
       pmos: part => mosfet(part, true),
+      npn: part => bipolar(part, false),
+      pnp: part => bipolar(part, true),
+
+      opamp: ({ ref, value, x, y }) => component(ref, x, y,
+        halo(14, -44, 92, 88) +
+        conductor('M0 -20H20') + conductor('M0 20H20') + conductor('M100 0H120') +
+        views(conductor('M60 -40V-20') + conductor('M60 20V40') + line('M20 -40V40L100 0Z'),
+          conductor('M60 -40V-26') + conductor('M60 26V40') +
+          `<path class="metal" d="${box(12, -24, 8, 8) + box(12, 16, 8, 8) + box(100, -4, 8, 8) + box(56, -34, 8, 8) + box(56, 26, 8, 8)}"/>` +
+          body('plastic', box(20, -26, 80, 52))) +
+        line('M25 -20H33M25 20H33M29 16V24') +
+        text('pin', 67, -31, 'V+') + text('pin', 53, 42, 'V−', 'end') +
+        text('ref', 52, 5, ref, 'middle') + text('value', 68, 41, value)),
 
       ground: ({ x, y, ref = 'GND' }) => component(ref, x, y,
         halo(-20, 4, 40, 22) + conductor('M0 0V10') + line('M-14 10H14M-9 16H9M-4 22H4') +
@@ -1455,7 +1547,7 @@
     <h2 class="text-lg font-semibold">Sandbox</h2>
     <p class="mt-1 text-lab-muted">Drag a component from the list onto the canvas. Then drag from one terminal to another to connect them with a wire. Turn the power on to see where current flows, and select a component or a wire to read its voltages and current. A selected component’s name, value or state can be changed.</p>
     <div class="mt-4 grid gap-4 md:grid-cols-[13rem_minmax(0,1fr)]">
-      <ul id="sandbox-list" aria-label="Components" class="flex gap-2 overflow-x-auto pb-2 md:block md:space-y-2 md:overflow-visible md:pb-0"></ul>
+      <ul id="sandbox-list" aria-label="Components" class="flex gap-2 overflow-x-auto pb-2 md:block md:max-h-[46rem] md:space-y-2 md:overflow-y-auto md:pb-0 md:pr-2"></ul>
       <div class="min-w-0">
         <div class="flex flex-wrap gap-2">
           <button type="button" data-action="power" class="sandbox-action">Power on</button>
@@ -1473,7 +1565,7 @@
           </svg>
         </div>
         <p class="mt-2 text-sm text-lab-muted">A hollow circle is a terminal with nothing connected. A dot joins wires; wires that cross without a dot are not connected. Keyboard: arrow keys move the selected component, <kbd>Enter</kbd> goes to its settings and <kbd>Escape</kbd> back, <kbd>R</kbd> rotates it, <kbd>Delete</kbd> removes it, and <kbd>Enter</kbd> on two terminals connects them.</p>
-        <p class="mt-2 text-sm text-lab-muted">With the power on, press a switch, or <kbd>Space</kbd> on it, to open or close it. Net labels show their voltage. The readings are steady DC values, so a capacitor is fully charged and carries no current. A MOSFET starts to turn on at 2 V between gate and source, and the chip is a simple buffer: OUT is high when IN is high.</p>
+        <p class="mt-2 text-sm text-lab-muted">With the power on, press a switch, or <kbd>Space</kbd> on it, to operate it. Net labels show their voltage. The readings are steady DC values, so a capacitor is fully charged and carries no current, and an inductor acts as a wire. A potentiometer is set to the middle. A MOSFET starts to turn on at 2 V between gate and source, and an NPN or PNP transistor at 0.7 V between base and emitter. The chip is a simple buffer: OUT is high when IN is high. The outputs of the op-amp and the 555 can reach their supply voltages. A blown fuse is replaced when the circuit changes.</p>
       </div>
     </div>
   </div>
@@ -1487,14 +1579,25 @@
   // prefix numbers the refs (R1, R2 ...); a fixed ref is used for nets that are the same everywhere.
   // value is the one a new part starts with. What the learner can set, besides the name:
   //   quantity: a number with a unit. units: [[unit, size]], and range is the limits in the first unit.
-  //   partNumber: a free text, shown as the value. closes: open or closed.
+  //   partNumber: a free text, shown as the value. choice: a value from a list.
+  //   closes: what a switch is called when closed is false and true.
   // labelOnly: not a part you can hold, so there is no rendered part to show.
   // The rest is the text of the details page. The type's key is saved and used in links: keep it.
+  // turns: the directions that Rotate goes through. A part whose ends differ needs all four.
+  const isVertical = ({ dir }) => dir === 'down' || dir === 'up';
   const twoTerminal = {
-    rotates: true,
-    terminals: ({ dir }) => dir === 'right' ? [['left', 0, 0, -1, 0], ['right', 80, 0, 1, 0]] : [['top', 0, 0, 0, -1], ['bottom', 0, 80, 0, 1]],
-    box: ({ dir }) => dir === 'right' ? [12, -20, 56, 40] : [-20, 12, 40, 56]
+    turns: ['down', 'right'],
+    terminals: part => isVertical(part) ? [['top', 0, 0, 0, -1], ['bottom', 0, 80, 0, 1]] : [['left', 0, 0, -1, 0], ['right', 80, 0, 1, 0]],
+    box: part => isVertical(part) ? [-20, 12, 40, 56] : [12, -20, 56, 40]
   };
+  const polarised = (first, second) => ({
+    ...twoTerminal, turns: ['down', 'left', 'up', 'right'],
+    terminals: part => {
+      const ends = twoTerminal.terminals(part).map(([, ...end]) => end);
+      if (part.dir === 'up' || part.dir === 'left') ends.reverse();
+      return [[first, ...ends[0]], [second, ...ends[1]]];
+    }
+  });
   const ruler = document.createElement('canvas').getContext('2d');
   ruler.font = '600 14px ui-sans-serif, system-ui, sans-serif';   // as .schematic text
   const textWidth = text => ruler.measureText(text).width;
@@ -1510,6 +1613,19 @@
         'Failure modes': ['Open or increased in value, usually after overheating. Look for discolouration.', 'A cracked solder joint, which acts like an open resistor.', 'Shorted is rare. Suspect a solder bridge or another part first.']
       }
     },
+    potentiometer: {
+      ...polarised('end 1', 'end 2'), name: 'Potentiometer', prefix: 'RV', value: '10 kΩ', draw: sym.potentiometer,
+      terminals: part => [...polarised('end 1', 'end 2').terminals(part),
+        ['wiper', ...{ down: [-40, 40, -1, 0], up: [40, 40, 1, 0], right: [40, 40, 0, 1], left: [40, -40, 0, -1] }[part.dir]]],
+      quantity: { units: [['Ω', 1], ['kΩ', 1e3], ['MΩ', 1e6]], range: [1, 999e6], limits: '1 Ω to 999 MΩ' },
+      intro: 'A resistor with a third contact, the wiper, that slides along it when you turn the knob or screw.',
+      details: {
+        'Reading the symbol': ['A resistor with an arrow. The arrow is the wiper.', 'The value is the resistance between the two ends, which does not change when you turn it.', 'With all three terminals in use it is an adjustable voltage divider. With the wiper and one end it is a variable resistor.'],
+        'Where it’s used': ['Volume and brightness controls', 'Setting a reference voltage or a threshold', 'Trimmers: small ones on the board, set once with a screwdriver'],
+        'How to test it': ['Turn the power off and set the meter to resistance. End to end should be close to the marked value, unless other parts are in parallel.', 'Measure from the wiper to one end while you turn it slowly. The reading should change smoothly, without jumps.', 'With power on, as a divider: the wiper voltage should move smoothly between the voltages at the two ends.'],
+        'Failure modes': ['Worn or dirty track: crackling sound, or a reading that jumps.', 'Wiper open: the output floats or stays put when you turn it.', 'One end open: the output stays near the voltage of the other end.', 'Burnt track: too much current through the wiper, often when it is turned close to one end.']
+      }
+    },
     capacitor: {
       ...twoTerminal, name: 'Capacitor', prefix: 'C', value: '100 nF', draw: sym.capacitor,
       quantity: { units: [['pF', 1], ['nF', 1e3], ['µF', 1e6]], range: [1, 1e11], limits: '1 pF to 100000 µF' },
@@ -1521,14 +1637,103 @@
         'Failure modes': ['Shorted: common for cracked ceramic capacitors. It can pull a whole supply rail down.', 'Open, or low in value: noise and ripple increase.', 'Dried out: an aging electrolytic loses capacitance and its internal resistance rises. It may bulge or leak.']
       }
     },
+    electrolytic: {
+      ...polarised('positive', 'negative'), name: 'Electrolytic capacitor', prefix: 'C', value: '100 µF', draw: sym.electrolytic,
+      quantity: { units: [['µF', 1], ['mF', 1e3]], range: [0.1, 1e6], limits: '0.1 µF to 1000 mF' },
+      intro: 'A capacitor with a large value for its size. It is polarised: the positive side must never be below the negative side.',
+      details: {
+        'Reading the symbol': ['The plus sign marks the positive side. The curved plate is the negative side.', 'On the can, a stripe usually marks the negative lead. On a new part, the longer lead is positive.', 'Besides the capacitance, check the voltage rating. It must be above the highest voltage in the circuit.'],
+        'Where it’s used': ['Smoothing the output of a rectifier or regulator', 'Bulk storage where power enters a board', 'Audio coupling and long time delays'],
+        'How to test it': ['Look first: a bulging top or leaked fluid means that it should be replaced.', 'Turn the power off and discharge it safely before you touch or measure it. A large one can hold its charge for a long time.', 'Measure the capacitance with one leg lifted. An ESR meter finds aged ones that still show the right capacitance.', 'With power on, check that the DC voltage across it has the right polarity.'],
+        'Failure modes': ['Dried out: less capacitance and more internal resistance, so ripple increases.', 'Fitted backwards or given too much voltage: it heats up, vents and can burst.', 'Shorted: the supply rail is pulled down.']
+      }
+    },
+    inductor: {
+      ...twoTerminal, name: 'Inductor', prefix: 'L', value: '10 µH', draw: sym.inductor,
+      quantity: { units: [['nH', 1], ['µH', 1e3], ['mH', 1e6]], range: [1, 1e9], limits: '1 nH to 1000 mH' },
+      intro: 'A coil that stores energy in a magnetic field. It resists sudden changes in current, and lets DC pass.',
+      details: {
+        'Reading the symbol': ['A row of loops, like the coil it stands for. Lines next to the loops mean a magnetic core.', 'It has no polarity.', 'Besides the inductance, the datasheet gives a current limit. Above it the core saturates and the inductance drops.'],
+        'Where it’s used': ['Switching regulators, between the SW node and the output', 'Filters that keep noise out of a supply', 'Relay coils and motors behave as inductors too'],
+        'How to test it': ['Turn the power off and measure the resistance. Expect a low value, often well below 1 Ω in a power supply.', 'The resistance says nothing about shorted turns. Use an LCR meter for the inductance.', 'With power on, the DC voltage across it should be close to 0 V.'],
+        'Failure modes': ['Open: a broken winding or a cracked solder joint. No current gets through.', 'Shorted turns: less inductance, more ripple current and heat.', 'Current switched off suddenly: a high voltage spike, which can destroy the transistor that switches it. A flyback diode prevents that.']
+      }
+    },
+    diode: {
+      ...polarised('anode', 'cathode'), name: 'Diode', prefix: 'D', partNumber: true, draw: sym.diode,
+      intro: 'Lets current through in one direction only: from the anode to the cathode.',
+      details: {
+        'Reading the symbol': ['The triangle points the way the current flows. The bar is the cathode.', 'On the part, a band marks the cathode.', 'A bent bar means another type, such as a Zener or Schottky diode.'],
+        'Where it’s used': ['Rectifying AC to DC', 'Protecting against a supply connected backwards', 'Flyback diode: across a relay or motor, with the cathode towards the positive supply'],
+        'How to test it': ['Turn the power off and use diode mode. Red on the anode and black on the cathode: about 0.5 to 0.7 V for silicon, and about 0.15 to 0.45 V for Schottky.', 'The other way round should show open.', 'With power on, a silicon diode that conducts has about 0.7 V across it.'],
+        'Failure modes': ['Shorted: about 0 V in diode mode both ways. The most common result of an overload.', 'Open: no reading either way.', 'Fitted backwards: it blocks when it should conduct, or shorts the supply when used as protection.']
+      }
+    },
+    led: {
+      ...polarised('anode', 'cathode'), name: 'LED', prefix: 'D', value: 'Red', choice: { label: 'Colour', options: sym.ledColors }, draw: sym.led,
+      intro: 'A diode that gives light when current flows from the anode to the cathode. It needs something that limits the current.',
+      details: {
+        'Reading the symbol': ['A diode with two arrows that point away from it: light going out. Arrows that point in mean a photodiode.', 'On a round LED, the flat edge marks the cathode. On a new one, the longer lead is the anode.'],
+        'Where it’s used': ['Power and status indicators', 'Lighting and displays', 'Inside optocouplers'],
+        'How to test it': ['Turn the power off and use diode mode, red on the anode. It may light up faintly.', 'With power on, expect about 1.8 to 2.2 V across a red one, and about 2.8 to 3.4 V across a blue or white one.', 'Measure the voltage across the series resistor and divide by its resistance to get the current.', 'Example: 5 V supply, 2 V LED and 10 mA gives (5 V − 2 V) / 10 mA = 300 Ω.'],
+        'Failure modes': ['Open: it stays dark, with nearly the full supply voltage across it.', 'No series resistor, or one that is too small: too much current burns it out.', 'Fitted backwards: it stays dark. Many LEDs only stand about 5 V in reverse.']
+      }
+    },
+    fuse: {
+      ...twoTerminal, name: 'Fuse', prefix: 'F', value: '1 A', draw: sym.fuse,
+      quantity: { units: [['mA', 1], ['A', 1e3]], range: [1, 1e5], limits: '1 mA to 100 A' },
+      intro: 'A thin wire that melts and breaks the circuit when the current is too high for too long.',
+      details: {
+        'Reading the symbol': ['A box with a line straight through it. A resistor’s box is empty.', 'US schematics often use an S-shaped curve instead.', 'The value is the current it can carry, not the exact current at which it blows. It also has a voltage rating and a speed: fast or slow.'],
+        'Where it’s used': ['Where power enters a device', 'In series with a battery', 'In front of a part of the circuit that could be overloaded'],
+        'How to test it': ['Turn the power off and use continuity: a beep and nearly 0 Ω. Take it out of its holder if you can.', 'With power on: nearly 0 V across a good fuse. A blown one can have the full supply voltage across it.', 'Glass fuses often show it, but a fuse that looks fine can still be open.'],
+        'Failure modes': ['Blown: everything after it is dead. Find out why before you replace it.', 'It blows again at once: there is a short after it.', 'Never fit a higher rating or bridge it: the wiring could catch fire.']
+      }
+    },
     switch: {
-      ...twoTerminal, name: 'Switch', prefix: 'S', closes: true, draw: sym.switch,
+      ...twoTerminal, name: 'Switch', prefix: 'S', closes: ['Open', 'Closed'], draw: sym.switch,
       intro: 'Connects or disconnects two points. Closed means connected, open means disconnected.',
       details: {
         'Reading the symbol': ['The blade shows the resting position. Here it is open.', 'Two contacts and one blade: a single-pole, single-throw (SPST) switch.'],
         'Where it’s used': ['Buttons read by a microcontroller, with a pull-up or pull-down resistor', 'Turning a supply on and off', 'Reset buttons'],
         'How to test it': ['Turn the power off and use continuity.', 'Closed: a beep and nearly 0 Ω. Open: no beep.', 'With power on, an open switch can have the full supply voltage across it. A closed one should have nearly 0 V.'],
         'Failure modes': ['Stuck closed: the input reads as if the button is always pressed.', 'Never closes: worn, dirty or broken contacts.', 'Bounce: the contacts open and close a few times per press. This is normal, and is filtered in software or with an RC circuit.']
+      }
+    },
+    changeover: {
+      name: 'Changeover switch (SPDT)', prefix: 'S', closes: ['COM to A', 'COM to B'], draw: sym.changeover,
+      terminals: () => [['COM', 0, 0, -1, 0], ['A', 80, -20, 1, 0], ['B', 80, 20, 1, 0]],
+      box: () => [12, -46, 56, 76],
+      intro: 'Connects one common terminal to either of two others: single-pole, double-throw.',
+      details: {
+        'Reading the symbol': ['The blade starts at COM, the common terminal, and touches either A or B.', 'On relays and microswitches the two are called NC (normally closed: connected at rest) and NO (normally open).', 'A dashed line between two blades means that they move together, as in a double-pole (DPDT) switch.'],
+        'Where it’s used': ['Choosing between two supplies or two signals', 'Pulling an input to either VCC or GND, so that it never floats', 'The contacts of a relay'],
+        'How to test it': ['Turn the power off and use continuity from COM to A and from COM to B. Exactly one of them should beep.', 'Move the switch: the other one should beep instead.', 'A and B should never be connected to each other. On a slide switch, COM is usually the middle pin.'],
+        'Failure modes': ['One side worn or burnt: it works in one position only.', 'Wired with COM and a throw mixed up: one position does nothing.', 'For a moment while it moves, COM is usually connected to nothing: a chip supplied through it can reset.']
+      }
+    },
+    npn: {
+      name: 'NPN transistor', prefix: 'Q', partNumber: true, draw: sym.npn,
+      terminals: () => [['base', 0, 0, -1, 0], ['collector', 60, -40, 0, -1], ['emitter', 60, 40, 0, 1]],
+      box: () => [18, -44, 50, 88],
+      intro: 'A switch or amplifier controlled by current. A small current into the base lets a larger one flow from collector to emitter.',
+      details: {
+        'Reading the symbol': ['B is the base, C the collector and E the emitter.', 'The arrow is on the emitter and points out: NPN, “Not Pointing iN”.', 'Unlike the gate of a MOSFET, the base touches the bar: steady current flows into it.'],
+        'Where it’s used': ['Low-side switch for a relay, LED or buzzer, with the emitter at GND', 'Amplifiers', 'Shifting a signal between two voltage levels'],
+        'How to test it': ['Power on: the base should be about 0.6 to 0.7 V above the emitter when it is on.', 'Fully on, as a switch: often less than 0.3 V from collector to emitter. Off: close to the full supply voltage.', 'Power off, diode mode, red on the base: about 0.6 to 0.7 V to the emitter and to the collector. The other way round should show open.'],
+        'Failure modes': ['Collector shorted to emitter: the load is always on.', 'No base resistor: too much base current destroys the transistor or the output that drives it.', 'Too little base current: it turns on only partly and gets hot.', 'Base to emitter open: it never turns on, and the base can be well above 0.7 V.']
+      }
+    },
+    pnp: {
+      name: 'PNP transistor', prefix: 'Q', partNumber: true, draw: sym.pnp,
+      terminals: () => [['base', 0, 0, -1, 0], ['emitter', 60, -40, 0, -1], ['collector', 60, 40, 0, 1]],
+      box: () => [18, -44, 50, 88],
+      intro: 'The mirror image of an NPN. A small current out of the base lets a larger one flow from emitter to collector.',
+      details: {
+        'Reading the symbol': ['B is the base, E the emitter and C the collector. The emitter is usually drawn at the top, towards the supply.', 'The arrow is on the emitter and points in, towards the base.'],
+        'Where it’s used': ['High-side switch: the emitter is at the supply and the collector feeds the load', 'Amplifiers, together with an NPN', 'Simple current sources'],
+        'How to test it': ['Power on: the base should be about 0.6 to 0.7 V below the emitter when it is on. At the same voltage as the emitter it is off.', 'Fully on, as a switch: the collector is within about 0.3 V of the emitter.', 'Power off, diode mode, black on the base: about 0.6 to 0.7 V from the emitter and from the collector. The other way round should show open.'],
+        'Failure modes': ['Emitter shorted to collector: the load is always on.', 'Driven by a chip with a lower supply voltage: the base never gets close enough to the emitter’s voltage, so it doesn’t turn off.', 'No base resistor: too much base current destroys it.']
       }
     },
     nmos: {
@@ -1601,6 +1806,36 @@
         'How to test it': ['Check in this order: supply, ground, inputs, outputs.', 'Measure the supply right at the chip’s pins.', 'Compare enable and reset pins with the datasheet. A chip that is told to stay off is not faulty.', 'Suspect the chip only when everything going into it is right and the output is still wrong. Rule out a shorted output first.'],
         'Failure modes': ['Missing supply, ground or enable: more common than a dead chip.', 'Shorted supply pin: the rail is pulled down and the chip may get hot.', 'A damaged input or output, often from static or overvoltage.', 'A bad solder joint on one pin.']
       }
+    },
+    opamp: {
+      name: 'Op-amp', prefix: 'U', partNumber: true, draw: sym.opamp,
+      terminals: () => [['IN−', 0, -20, -1, 0], ['IN+', 0, 20, -1, 0], ['OUT', 120, 0, 1, 0], ['V+', 60, -40, 0, -1], ['V−', 60, 40, 0, 1]],
+      box: () => [16, -40, 88, 80],
+      intro: 'Amplifies the difference between its two inputs. Resistors from the output back to the input set how much.',
+      details: {
+        'Reading the symbol': ['A triangle that points towards the output.', 'The input marked − is inverting: when it rises, the output falls. The one marked + is non-inverting. Either can be drawn on top, so check.', 'V+ and V− are the supply pins. They are often left out of the drawing, but the chip still needs them.'],
+        'Where it’s used': ['Amplifying the signal from a sensor or microphone', 'Buffer: the output is connected to IN−, and follows IN+', 'Active filters', 'Comparing two voltages, although a real comparator does that better'],
+        'How to test it': ['Measure the supply right at V+ and V−.', 'With feedback to IN−, and the output not at its limit, both inputs should have nearly the same voltage.', 'If they differ, the output should be at its limit: high when IN+ is higher, low when IN− is higher. If it is not, suspect the chip or a shorted output.'],
+        'Failure modes': ['Output stuck near a supply: open feedback, an input outside its range or a dead chip.', 'Asked for a voltage it can’t reach: many types can’t get close to their supply voltages.', 'Oscillation: a missing decoupling capacitor, or a capacitive load.', 'Floating input: the output drifts or picks up hum.']
+      }
+    },
+    timer: {
+      name: '555 timer', prefix: 'U', value: 'NE555', partNumber: true,
+      draw: part => sym.block({ ...part, width: 160, height: 160, pins: [
+        { name: '7 DISCH', side: 'left', at: 40 }, { name: '6 THRES', side: 'left', at: 80 }, { name: '2 TRIG', side: 'left', at: 120 },
+        { name: '8 VCC', side: 'top', at: 40 }, { name: '4 RESET', side: 'top', at: 120 },
+        { name: '1 GND', side: 'bottom', at: 40 }, { name: '5 CTRL', side: 'bottom', at: 120 }, { name: 'OUT 3', side: 'right', at: 80 }] }),
+      // In pin order
+      terminals: () => [['GND', 40, 180, 0, 1], ['TRIG', -20, 120, -1, 0], ['OUT', 180, 80, 1, 0], ['RESET', 120, -20, 0, -1],
+        ['CTRL', 120, 180, 0, 1], ['THRES', -20, 80, -1, 0], ['DISCH', -20, 40, -1, 0], ['VCC', 40, -20, 0, -1]],
+      box: () => [0, 0, 160, 160],
+      intro: 'A chip that makes pulses and delays. Resistors and a capacitor outside it set the time.',
+      details: {
+        'Reading the symbol': ['The pins are placed by function. The numbers are those of the 8-pin package.', 'OUT goes high when TRIG falls below 1/3 of VCC, and low when THRES rises above 2/3 of VCC.', 'DISCH connects to GND while OUT is low, to empty the timing capacitor.', 'RESET is active low: connect it to VCC when it isn’t used. CTRL usually has a 10 nF capacitor to GND.'],
+        'Where it’s used': ['Astable: it runs by itself, for example to blink an LED or make a tone. With R1 from VCC to DISCH, R2 from DISCH to THRES and TRIG, and C from there to GND, the frequency is about 1.44 / ((R1 + 2 × R2) × C).', 'Monostable: one pulse for each trigger, about 1.1 × R × C long', 'Cleaning up the signal from a push button'],
+        'How to test it': ['Measure VCC at pin 8 (4.5 to 16 V for an NE555) and check that RESET is high.', 'CTRL should be about 2/3 of VCC when nothing drives it.', 'Astable: the voltage at THRES and TRIG should go up and down between 1/3 and 2/3 of VCC. Use an oscilloscope, or a slow circuit and a meter.', 'The high level of an NE555 output is normally 1 to 2 V below VCC. CMOS versions get closer.'],
+        'Failure modes': ['Timing capacitor shorted, or its charging resistor open: THRES and TRIG stay low and OUT stays high.', 'RESET low: OUT stays low. If it floats, the timer can stop at random.', 'Wrong frequency: check the timing resistors and capacitor before the chip.', 'No decoupling capacitor: an NE555 draws a short burst of current each time OUT switches, which can disturb other chips.']
+      }
     }
   };
 
@@ -1618,7 +1853,7 @@
     return byId.size === parts.length &&
       parts.every(({ id, type, ref, x, y, dir, value = '', closed = false }) => Number.isInteger(id) && Object.hasOwn(types, type) &&
         typeof ref === 'string' && x % GRID === 0 && y % GRID === 0 && x >= 0 && x <= WIDTH && y >= 0 && y <= HEIGHT &&
-        (dir === 'down' || dir === 'right') && typeof value === 'string' && typeof closed === 'boolean') &&
+        ['down', 'right', 'up', 'left'].includes(dir) && typeof value === 'string' && typeof closed === 'boolean') &&
       wires.every(([a, i, b, j]) => terminalsOf(byId.get(a))[i] && terminalsOf(byId.get(b))[j]);
   }
 
@@ -1707,9 +1942,13 @@
   }
 
   // --- Power: the steady DC state of the drawn circuit ---
-  const OHMS = { wire: 1e-3, mosfet: 0.05, chipSupply: 1e3, chipOutput: 50 };
+  const OHMS = { wire: 1e-3, mosfet: 0.05, chipSupply: 1e3, chipOutput: 50, diode: 0.05, base: 1, saturated: 1 };
   const THRESHOLD = 2, GAIN = 10;   // a MOSFET's gate threshold (V), and its current per volt above that (A/V)
   const DIODE = 0.6;                // the voltage across a MOSFET's conducting body diode
+  const DIODE_DROP = 0.7, LED_DROP = { Blue: 3, White: 3 }, LED_DROP_OTHER = 2;   // volts when they conduct
+  const BASE_DROP = 0.7, CURRENT_GAIN = 100;   // a bipolar transistor's base to emitter voltage, and its gain
+  const OPEN_LOOP_GAIN = 1e5;       // of an op-amp
+  const RESET_LOW = 0.7;            // a 555 is held in reset below this voltage
   const CHIP_MINIMUM = 2;           // the supply voltage that a chip needs
   const CURRENT_LIMIT = 1;          // above this, the supply shuts down
   const MARGIN = 1e-6;              // keeps rounding from switching a device back and forth
@@ -1722,11 +1961,12 @@
 
   // A branch carries a current from one node to another: the sum of volts × factor over its terms, plus
   // constant. key is the part or wire it belongs to; against means that it runs from bottom to top there.
+  // With a leg, it is the current of that lead only (see data-leg), not that of the whole part.
   const ohmic = (key, from, to, ohms, drop = 0, against = false) =>
     ({ key, from, to, against, terms: [[from, 1 / ohms], [to, -1 / ohms]], constant: -drop / ohms });
   const currentIn = ({ terms, constant }, volts) => terms.reduce((sum, [node, factor]) => sum + factor * volts[node], constant);
 
-  // MOSFETs and chips switch: update() sets the state that fits the voltages and returns whether it changed.
+  // Parts such as MOSFETs and chips switch: update() sets the state that fits the voltages and returns whether it changed.
   function mosfetDevice(part, [gate, top, bottom]) {
     const key = `part-${part.id}`, sign = part.type === 'nmos' ? 1 : -1, source = sign === 1 ? bottom : top;
     return {
@@ -1778,6 +2018,137 @@
     };
   }
 
+  function diodeDevice(part, [anode, cathode]) {
+    const key = `part-${part.id}`, drop = part.type === 'led' ? LED_DROP[valueOf(part)] ?? LED_DROP_OTHER : DIODE_DROP;
+    return {
+      key, on: false,
+      update({ volts }) {
+        const on = volts[anode] - volts[cathode] > drop - (this.on ? MARGIN : 0);
+        const changed = on !== this.on;
+        this.on = on;
+        return changed;
+      },
+      branches() { return this.on ? [ohmic(key, anode, cathode, OHMS.diode, drop)] : []; },
+      warning: () => '',
+      reading: () => circuit.currents.get(key) ? part.type === 'led' ? 'lit' : 'conducts' : part.type === 'led' ? 'dark' : 'does not conduct'
+    };
+  }
+  // An NPN or PNP transistor. It always goes from off to on by way of partly on, which it needs to settle.
+  function bipolarDevice(part, [base, top, bottom]) {
+    const key = `part-${part.id}`, sign = part.type === 'npn' ? 1 : -1, emitter = sign === 1 ? bottom : top;
+    const gain = CURRENT_GAIN / OHMS.base;
+    return {
+      key, channel: 'off',
+      update({ volts, driven }) {
+        const above = sign * (volts[base] - volts[emitter]) - BASE_DROP;
+        const spare = gain * above - (volts[top] - volts[bottom]) / OHMS.saturated;   // what it could carry beyond what flows
+        const channel = this.channel === 'off' ? driven.has(base) && above > 0 ? 'partly on' : 'off'
+          : this.channel === 'on' && spare < -MARGIN ? 'partly on'
+          : above <= -MARGIN ? 'off'
+          : spare > 0 ? 'on' : this.channel;
+        const changed = channel !== this.channel;
+        this.channel = channel;
+        return changed;
+      },
+      branches() {
+        if (this.channel === 'off') return [];
+        const [from, to] = sign === 1 ? [base, emitter] : [emitter, base];
+        return [
+          { ...ohmic(key, from, to, OHMS.base, BASE_DROP), leg: 'base' },
+          this.channel === 'on' ? ohmic(key, top, bottom, OHMS.saturated)
+            : { key, from: top, to: bottom, terms: [[base, sign * gain], [emitter, -sign * gain]], constant: -gain * BASE_DROP }
+        ];
+      },
+      warning: () => '',
+      reading() { return this.channel; }
+    };
+  }
+  // blow() is asked only once everything else has settled, so that a passing state can't blow it. A fuse
+  // rated above the supply's own limit never blows: the supply shuts down first.
+  function fuseDevice(part, [first, second]) {
+    const key = `part-${part.id}`, whole = ohmic(key, first, second, OHMS.wire), rating = sizeOf(part) / 1e3;
+    return {
+      key, blown: false,
+      update: () => false,
+      blow({ volts }) { return !this.blown && rating <= CURRENT_LIMIT && (this.blown = Math.abs(currentIn(whole, volts)) > rating * (1 + MARGIN)); },
+      branches() { return this.blown ? [] : [whole]; },
+      warning() { return this.blown ? `${part.ref} has blown: more than ${ampsText(rating)} flowed through it. Find out why.` : ''; },
+      reading() { return this.blown ? 'blown' : 'intact'; }
+    };
+  }
+  // With feedback to IN− the output settles between its limits; without it, or with feedback to IN+, at a limit.
+  function opampDevice(part, [minus, plus, output, positive, negative]) {
+    const key = `part-${part.id}`, factor = OPEN_LOOP_GAIN / OHMS.chipOutput;
+    return {
+      key, state: 'no power', rail: positive, flips: 0,   // rail: the supply pin that the output's current runs through
+      linear() {
+        return { key, from: this.rail, to: output, constant: 0, terms: [[plus, factor], [minus, -factor],
+          [positive, 0.5 / OHMS.chipOutput], [negative, 0.5 / OHMS.chipOutput], [output, -1 / OHMS.chipOutput]] };
+      },
+      update({ volts }) {
+        const before = this.state + this.rail, high = volts[positive], low = volts[negative];
+        const wanted = (high + low) / 2 + OPEN_LOOP_GAIN * (volts[plus] - volts[minus]);
+        const limit = wanted >= high ? 'output high' : wanted <= low ? 'output low' : 'amplifying';
+        if (high - low < CHIP_MINIMUM) this.state = 'no power';
+        // Jumping between the limits again and again means that it belongs between them.
+        else if (this.state.startsWith('output') && limit !== this.state) this.state = this.flips++ < 3 ? limit : 'amplifying';
+        else this.state = limit;
+        if (this.state === 'amplifying') {
+          const current = currentIn(this.linear(), volts);
+          if (current > MARGIN) this.rail = positive;
+          if (current < -MARGIN) this.rail = negative;
+        }
+        return this.state + this.rail !== before;
+      },
+      branches() {
+        return [
+          ohmic(key, positive, negative, OHMS.chipSupply),
+          ...(this.state === 'output high' ? [ohmic(key, positive, output, OHMS.chipOutput)] : []),
+          ...(this.state === 'output low' ? [ohmic(key, output, negative, OHMS.chipOutput)] : []),
+          ...(this.state === 'amplifying' ? [this.linear()] : [])
+        ];
+      },
+      warning({ driven }) {
+        return this.state !== 'no power' && !(driven.has(plus) && driven.has(minus)) ? `${part.ref} has a floating input, so the output of a real one could drift. Here that input reads 0 V.` : '';
+      },
+      reading() { return this.state; }
+    };
+  }
+  function timerDevice(part, [gnd, trigger, output, reset, control, threshold, discharge, vcc]) {
+    const key = `part-${part.id}`;
+    return {
+      key, state: 'no power',
+      update({ volts, driven }) {
+        const at = node => volts[node] - volts[gnd];
+        const state = at(vcc) < CHIP_MINIMUM ? 'no power'
+          : driven.has(reset) && at(reset) < RESET_LOW ? 'output low'
+          : at(trigger) < at(control) / 2 ? 'output high'
+          : at(threshold) > at(control) || this.state === 'no power' ? 'output low'
+          : this.state;   // between the two it remembers
+        const changed = state !== this.state;
+        this.state = state;
+        return changed;
+      },
+      branches() {
+        return [
+          ohmic(key, vcc, gnd, OHMS.chipSupply),
+          ohmic(key, vcc, control, 5e3), ohmic(key, control, gnd, 10e3),   // the divider that sets CTRL to 2/3
+          ...(this.state === 'output high' ? [ohmic(key, vcc, output, OHMS.chipOutput)] : []),
+          ...(this.state === 'output low' ? [ohmic(key, output, gnd, OHMS.chipOutput), ohmic(key, discharge, gnd, OHMS.chipOutput)] : [])
+        ];
+      },
+      warning({ driven }) {
+        const floating = Object.entries({ TRIG: trigger, THRES: threshold, RESET: reset }).filter(([, node]) => !driven.has(node)).map(([name]) => name);
+        return this.state !== 'no power' && floating.length ? `${part.ref} has floating inputs (${floating.join(', ')}), so a real one could switch at random. Here RESET then reads high, and the others low.` : '';
+      },
+      reading() { return this.state; }
+    };
+  }
+  const deviceOf = {
+    nmos: mosfetDevice, pmos: mosfetDevice, chip: chipDevice, diode: diodeDevice, led: diodeDevice,
+    npn: bipolarDevice, pnp: bipolarDevice, fuse: fuseDevice, opamp: opampDevice, timer: timerDevice
+  };
+
   // Finds the voltages at which the currents of every node add up to zero. fixed maps the nodes of
   // supplies and grounds to volts. A node with no path to any of them is not driven: it gets 0 V.
   function solve(count, fixed, branches) {
@@ -1819,8 +2190,9 @@
     return { volts, driven };
   }
 
-  // Returns { problem: 'short' | 'unstable' | null, overloaded, volts, driven, currents, supplied, devices, node }.
-  // currents maps the keys of parts and wires to amperes, from the first terminal to the second.
+  // Returns { problem: 'short' | 'unstable' | null, overloaded, volts, driven, currents, supplied, devices, node, legs }.
+  // currents maps the keys of parts and wires to amperes, from the first terminal to the second. legs lists
+  // the leads that have a current of their own: { key, leg, current }.
   function simulate() {
     const nodes = new Map();   // terminals in the same place are the same node
     allTerminals().forEach(({ x, y }) => { if (!nodes.has(`${x},${y}`)) nodes.set(`${x},${y}`, nodes.size); });
@@ -1832,8 +2204,11 @@
       const key = `part-${part.id}`, ends = terminalsOf(part).map((_, i) => node(part.id, i)), [first, second] = ends;
       if (part.type === 'resistor') branches.push(ohmic(key, first, second, sizeOf(part)));
       if (part.type === 'switch' && part.closed) branches.push(ohmic(key, first, second, OHMS.wire));
-      if (part.type === 'nmos' || part.type === 'pmos') devices.push(mosfetDevice(part, ends));
-      if (part.type === 'chip') devices.push(chipDevice(part, ends));
+      if (part.type === 'changeover') branches.push(ohmic(key, first, ends[part.closed ? 2 : 1], OHMS.wire));
+      if (part.type === 'inductor') branches.push(ohmic(key, first, second, OHMS.wire));
+      if (part.type === 'potentiometer')   // the wiper is in the middle
+        branches.push({ ...ohmic(key, first, ends[2], sizeOf(part) / 2), leg: 0 }, { ...ohmic(key, ends[2], second, sizeOf(part) / 2), leg: 1 });
+      if (deviceOf[part.type]) devices.push(deviceOf[part.type](part, ends));
       if (types[part.type].labelOnly) {   // symbols with the same name are the same net
         if (names.has(part.ref)) branches.push(ohmic(key, names.get(part.ref), first, OHMS.wire));
         else names.set(part.ref, first);
@@ -1854,40 +2229,50 @@
       all = [...branches, ...devices.flatMap(device => device.branches())];
       state = solve(nodes.size, fixed, all);
       const next = turns.findIndex(device => device.update(state));
-      if (next < 0) settled = true;
+      if (next < 0) settled = !devices.some(device => device.blow?.(state));
       else turns.push(...turns.splice(0, next + 1));
     }
 
-    const currents = new Map(), leaving = new Map([...fixed.keys()].map(fixedNode => [fixedNode, 0]));
+    const legs = [], currents = new Map(), leaving = new Map([...fixed.keys()].map(fixedNode => [fixedNode, 0]));
     all.forEach(branch => {
       const current = currentIn(branch, state.volts);
-      currents.set(branch.key, (currents.get(branch.key) ?? 0) + (branch.against ? -current : current));
+      if (branch.leg !== undefined) legs.push({ key: branch.key, leg: branch.leg, current });
+      else currents.set(branch.key, (currents.get(branch.key) ?? 0) + (branch.against ? -current : current));
       if (leaving.has(branch.from)) leaving.set(branch.from, leaving.get(branch.from) + current);
       if (leaving.has(branch.to)) leaving.set(branch.to, leaving.get(branch.to) - current);
     });
+    // What enters at the wiper of a potentiometer is the difference between its two halves.
+    legs.filter(({ leg }) => leg === 1).forEach(({ key, current }) =>
+      legs.push({ key, leg: 2, current: current - legs.find(other => other.key === key && other.leg === 0).current }));
     fixedParts.forEach(part => currents.set(part.key, part.isGround ? -leaving.get(part.node) : leaving.get(part.node)));
     const rounding = 1e-10 * Math.max(0, ...fixed.values());   // a smaller current than this is not real
     currents.forEach((current, key) => {
       if (Math.abs(current) > CURRENT_LIMIT) overloaded.add(key);
       if (Math.abs(current) < rounding) currents.set(key, 0);
     });
+    legs.forEach(lead => {
+      if (Math.abs(lead.current) > CURRENT_LIMIT) overloaded.add(lead.key);
+      if (Math.abs(lead.current) < rounding) lead.current = 0;
+    });
     const supplied = [...leaving.values()].reduce((sum, current) => sum + (current < rounding ? 0 : current), 0);
     const problem = overloaded.size && (settled || !devices.length) ? 'short' : settled ? null : 'unstable';
-    return { ...state, problem, overloaded, currents, supplied, devices, node };
+    return { ...state, problem, overloaded, currents, supplied, devices, node, legs };
   }
 
   const voltsText = volts => format(Math.round(volts * 1e3) / 1e3, 'V');
   const ampsText = amps => format(Math.abs(amps), 'A');
   const nodeText = node => circuit.driven.has(node) ? voltsText(circuit.volts[node]) : 'floating';
 
+  const switchState = part => part.type === 'switch' ? part.closed ? 'closed' : 'open' : types[part.type].closes?.[part.closed ? 1 : 0] ?? '';
+
   // What to add to the text about the selected part or wire while the power is on.
   function partReading(part) {
     if (!circuit || circuit.problem) return '';
     const key = `part-${part.id}`, ends = terminalsOf(part);
     const device = circuit.devices.find(device => device.key === key);
-    const state = device?.reading() ?? (part.type === 'switch' ? part.closed ? 'closed' : 'open' : '');
+    const state = device?.reading() ?? switchState(part);
     const volts = ends.map(([name], i) => `${ends.length > 1 ? `${name} ` : ''}${nodeText(circuit.node(part.id, i))}`).join(', ');
-    const current = part.type === 'net' || part.type === 'chip' ? '' : `, current ${ampsText(circuit.currents.get(key) ?? 0)}`;
+    const current = part.type === 'net' || part.type === 'potentiometer' || device?.state ? '' : `, current ${ampsText(circuit.currents.get(key) ?? 0)}`;
     return `${state && ` (${state})`}: ${volts}${current}`;
   }
   function wireReading(i) {
@@ -1898,7 +2283,8 @@
   function powerText() {
     const { problem, supplied, devices } = circuit;
     if (problem === 'short') return `Short circuit: more than ${CURRENT_LIMIT} A flows through the parts in red, so the supply has shut down. Look for a path with too little resistance from a supply to GND, or to a supply with another voltage.`;
-    if (problem === 'unstable') return 'This circuit never settles: its output keeps changing its own input. Only circuits with a steady state can be shown.';
+    if (problem === 'unstable') return 'This circuit never settles: its output keeps changing its own input. Only circuits with a steady state can be shown.' +
+      (parts.some(part => part.type === 'timer') ? ' A 555 wired as an oscillator (astable) is meant to do this.' : '');
     const missing = ['supply', 'ground'].filter(type => !parts.some(part => part.type === type)).map(type => types[type].ref);
     const result = missing.length ? `Power is on, but the circuit has no ${missing.join(' or ')}.`
       : !supplied ? 'Power is on, but no current flows: there is no closed path from a supply to GND.'
@@ -1917,6 +2303,11 @@
         const isChip = circuit.devices.some(device => device.key === key && device.state);
         if (!isChip && current) setFlow(canvas, drawn(key), current > 0 ? 'forward' : 'reverse');
       });
+      circuit.legs.filter(({ current }) => current).forEach(({ key, leg, current }) => {
+        setFlow(canvas, `[data-key="${key}"] [data-leg="${leg}"]`, current > 0 ? 'forward' : 'reverse');
+        canvas.querySelector(drawn(key)).dataset.powered = '';
+      });
+      circuit.devices.filter(({ blown }) => blown).forEach(({ key }) => { canvas.querySelector(drawn(key)).dataset.fault = 'fault'; });
       circuit.devices.filter(({ state }) => state && state !== 'no power').forEach(({ key }) => { canvas.querySelector(drawn(key)).dataset.powered = ''; });
     }
     if (circuit?.problem === 'short') circuit.overloaded.forEach(key => { canvas.querySelector(drawn(key)).dataset.fault = 'fault'; });
@@ -1942,7 +2333,7 @@
 
   const partHtml = part => {
     const [x, y, width, height] = types[part.type].box(part);
-    const label = `${types[part.type].name} ${sym.esc(part.ref)}${part.type === 'switch' ? part.closed ? ', closed' : ', open' : ''}`;
+    const label = `${types[part.type].name} ${sym.esc(part.ref)}${switchState(part) && `, ${switchState(part)}`}`;
     return `<g data-id="${part.id}" transform="translate(${part.x} ${part.y})">
       <g data-key="part-${part.id}" tabindex="0" role="button" aria-label="${label}">
         <rect class="grab" x="${x}" y="${y}" width="${width}" height="${height}" rx="6"/>${symbol(part)}</g>
@@ -1977,7 +2368,7 @@
     button('power').disabled = !powered && !parts.length;
     button('power').textContent = powered ? 'Power off' : 'Power on';
     button('power').toggleAttribute('data-on', powered);
-    button('rotate').disabled = !part || !types[part.type].rotates;
+    button('rotate').disabled = !part || !types[part.type].turns;
     button('details').disabled = !part;
     button('delete').disabled = !selected;
     button('clear').disabled = !parts.length;
@@ -2000,7 +2391,7 @@
     if (part === configured) return;
     configured = part;
     problem = '';
-    const { quantity, partNumber, closes } = part ? types[part.type] : { partNumber: true };
+    const { quantity, partNumber, choice, closes } = part ? types[part.type] : { partNumber: true };
     const field = (label, control) => `<label class="min-w-0"><span class="mb-1 block text-lab-muted">${label}</span>${control}</label>`;
     const text = (name, value, length, width) =>
       `<input name="${name}" value="${sym.esc(value)}" maxlength="${length}" autocomplete="off" spellcheck="false" class="sandbox-field ${width}"${part ? '' : ' disabled'}>`;
@@ -2009,7 +2400,8 @@
       (quantity ? field('Value', `<input name="number" type="number" step="any" value="${sym.esc(number)}" autocomplete="off" class="sandbox-field w-28">`) +
         field('Unit', `<select name="unit" class="sandbox-field">${quantity.units.map(([name]) => `<option${name === unit ? ' selected' : ''}>${name}</option>`).join('')}</select>`) : '') +
       (partNumber ? field(part ? 'Part number' : 'Value', text('value', part ? valueOf(part) : '', 12, 'w-36')) : '') +
-      (closes ? field('State', `<select name="closed" class="sandbox-field"><option value="">Open</option><option value="true"${part.closed ? ' selected' : ''}>Closed</option></select>`) : '');
+      (choice ? field(choice.label, `<select name="value" class="sandbox-field">${choice.options.map(name => `<option${name === valueOf(part) ? ' selected' : ''}>${name}</option>`).join('')}</select>`) : '') +
+      (closes ? field('State', `<select name="closed" class="sandbox-field"><option value="">${closes[0]}</option><option value="true"${part.closed ? ' selected' : ''}>${closes[1]}</option></select>`) : '');
   }
 
   // Each returns what to change in the part, or a text that says what is wrong.
@@ -2082,16 +2474,17 @@
 
   function rotate() {
     const part = selectedPart();
-    if (!part || !types[part.type].rotates) return;
-    const turn = part.dir === 'down' ? 40 : -40;   // around the middle
-    part.dir = part.dir === 'down' ? 'right' : 'down';
+    const turns = part && types[part.type].turns;
+    if (!turns) return;
+    const turn = isVertical(part) ? 40 : -40;   // around the middle
+    part.dir = turns[(turns.indexOf(part.dir) + 1) % turns.length];
     place(part, part.x - turn, part.y + turn);
     save();
   }
 
   function operate() {
     const part = selectedPart();
-    if (part?.type !== 'switch') return;
+    if (!part || !types[part.type].closes) return;
     part.closed = !part.closed;
     settings.querySelector('[name="closed"]').value = part.closed || '';
     save();
@@ -2254,7 +2647,7 @@
     const [dx, dy] = { ArrowLeft: [-GRID, 0], ArrowRight: [GRID, 0], ArrowUp: [0, -GRID], ArrowDown: [0, GRID] }[event.key] ?? [];
     if (dx !== undefined && part) { place(part, part.x + dx, part.y + dy); save(); }
     else if ((event.key === 'Enter' || event.key === ' ') && key?.startsWith('terminal')) pressTerminal(key);
-    else if (event.key === ' ' && part?.type === 'switch') operate();
+    else if (event.key === ' ' && part && types[part.type].closes) operate();
     else if (event.key === 'Enter' && part) settings.querySelector('input').select();
     else if ((event.key === 'Delete' || event.key === 'Backspace') && selected) remove();
     else if (event.key.toLowerCase() === 'r' && part) rotate();
@@ -2291,7 +2684,7 @@
     const ends = terminals(part).map(end => end[0]);
     // Both views side by side, whatever the View switch says.
     const views = [['schematic', 'Symbol'], ...(labelOnly ? [] : [['component', 'Component']])];
-    const drawing = `<g transform="translate(${{ nmos: '60 80', pmos: '60 80', chip: '40 40', supply: '100 100', ground: '100 60', net: '80 80' }[type] ?? '100 40'})">${symbol(part)}</g>`;
+    const drawing = `<g transform="translate(${{ nmos: '60 80', pmos: '60 80', npn: '60 80', pnp: '60 80', changeover: '60 80', opamp: '40 80', timer: '20 20', chip: '40 40', supply: '100 100', ground: '100 60', net: '80 80' }[type] ?? '100 40'})">${symbol(part)}</g>`;
     element('details').innerHTML = `
       <a href="#sandbox" class="text-sm text-lab-signal underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-lab-signal">← Back to the sandbox</a>
       <h2 id="sandbox-details-title" tabindex="-1" class="mt-3 text-xl font-semibold outline-none">${name}</h2>
@@ -2299,7 +2692,7 @@
       <div class="mt-4 rounded-xl border border-lab-line bg-lab-card p-4">
 <div class="flex flex-wrap justify-center gap-4">${views.map(([view, caption]) => `
           <figure class="min-w-0 flex-1 basis-56"><figcaption class="text-center text-sm font-semibold">${caption}</figcaption>
-            ${sym.schematic({ label: `${caption}: ${name}`, view, width: 200, height: 160, body: [drawing] })}</figure>`).join('')}
+            ${sym.schematic({ label: `${caption}: ${name}`, view, width: 200, height: type === 'timer' ? 200 : 160, body: [drawing] })}</figure>`).join('')}
         </div>
         <p class="mt-2 text-center text-sm text-lab-muted">${ends.length > 1 ? `Terminals: ${ends.join(', ')}` : 'One terminal'}</p>
         ${labelOnly ? '' : '<p class="mt-1 text-center text-xs text-lab-muted">The component is one common example. Real parts come in many shapes and pin orders: check the datasheet.</p>'}
